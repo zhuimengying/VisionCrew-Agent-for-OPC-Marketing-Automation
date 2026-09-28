@@ -1,0 +1,8 @@
+# 仅存放工具配置。本项目以「应用」而非「可安装包」的方式运行，
+# 因此刻意不声明 [project] / [build-system]，避免误触打包流程。
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-q"
+filterwarnings = ["error::DeprecationWarning:app.*"]

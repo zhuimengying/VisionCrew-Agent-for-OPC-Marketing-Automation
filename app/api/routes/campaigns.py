@@ -1,0 +1,93 @@
+"""活动生成与历史记录接口。"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException, Query
+
+from app.api.deps import ContainerDep
+from app.models.campaign import (
+    CampaignRequest,
+    CampaignResponse,
+    CampaignSummary,
+)
+from app.platforms.specs import normalize_platforms
+
+router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+
+
+@router.post(
+    "/generate",
+    response_model=CampaignResponse,
+    summary="生成多平台营销方案",
+)
+async def generate_campaign(
+    payload: CampaignRequest,
+    container: ContainerDep,
+) -> CampaignResponse:
+    settings = container.settings
+
+    # 平台名归一化放在 API 层：它是「策略」，不是数据校验。
+    # 下游（Agent、Composer）因此只需处理标准展示名，不必各自做别名兼容。
+    resolved = normalize_platforms(payload.platforms)
+    if len(resolved) > settings.max_platforms:
+        raise HTTPException(
+            # 用字面量 422 而不是 status.HTTP_422_UNPROCESSABLE_ENTITY：
+            # 后者在新版 Starlette 里已改名并会触发弃用警告，字面量跨版本稳定。
+            status_code=422,
+            detail=(
+                f"平台数量最多 {settings.max_platforms} 个，"
+                f"当前解析出 {len(resolved)} 个：{[item.display_name for item in resolved]}"
+            ),
+        )
+
+    normalized = payload.model_copy(
+        update={"platforms": [item.display_name for item in resolved]}
+    )
+
+    result = await container.orchestrator.run(normalized)
+
+    # 未收录平台的提示放在最前，因为它影响使用者对结果的预期
+    unmatched = [
+        f"平台「{item.requested_name}」未收录，已按通用方形规格处理。"
+        for item in resolved
+        if not item.matched
+    ]
+
+    record = CampaignResponse(
+        id=uuid4().hex,
+        created_at=datetime.now(),
+        request=normalized,
+        steps=result.steps,
+        final_assets=result.assets,
+        score=result.review,
+        warnings=unmatched + result.warnings,
+        duration_ms=result.duration_ms,
+    )
+    container.repository.save(record)
+    return record
+
+
+@router.get("", response_model=list[CampaignSummary], summary="历史生成记录")
+async def list_campaigns(
+    container: ContainerDep,
+    limit: int = Query(default=20, ge=1, le=200, description="返回条数上限"),
+) -> list[CampaignSummary]:
+    effective = min(limit, container.settings.history_limit)
+    return container.repository.list(limit=effective)
+
+
+@router.get("/{campaign_id}", response_model=CampaignResponse, summary="查看单次生成详情")
+async def get_campaign(campaign_id: str, container: ContainerDep) -> CampaignResponse:
+    record = container.repository.get(campaign_id)
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"未找到记录 {campaign_id}",
+        )
+    return record
+
+
+__all__ = ["router"]

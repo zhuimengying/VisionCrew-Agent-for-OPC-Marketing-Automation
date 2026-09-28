@@ -1,0 +1,8 @@
+# 运行时依赖。下限对齐当前验证通过的版本（Python 3.13）。
+fastapi>=0.115
+uvicorn[standard]>=0.34
+httpx>=0.28
+# >=2.11：ConfigDict(serialize_by_alias=True) 需要它，见 app/models/assets.py
+pydantic>=2.11
+pydantic-settings>=2.7
+python-dotenv>=1.0

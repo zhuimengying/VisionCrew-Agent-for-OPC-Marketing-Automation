@@ -1,0 +1,181 @@
+"""HTTP 接口的端到端测试（演示模式，全程不联网）。"""
+
+from __future__ import annotations
+
+import httpx
+import pytest
+
+EXPECTED_AGENT_ORDER = ["strategy", "copywriter", "visual", "reviewer", "optimizer"]
+
+
+class TestHealth:
+    async def test_reports_status_and_capabilities(self, client: httpx.AsyncClient) -> None:
+        response = await client.get("/api/health")
+        assert response.status_code == 200
+
+        body = response.json()
+        assert body["status"] == "ok"
+        assert body["demo_mode"] is True
+        assert body["llm"]["enabled"] is False
+        assert body["image"]["enabled"] is False
+
+    async def test_does_not_leak_secrets(self, client: httpx.AsyncClient) -> None:
+        response = await client.get("/api/health")
+        assert "api_key" not in response.text
+
+    async def test_sets_request_tracking_header(self, client: httpx.AsyncClient) -> None:
+        response = await client.get("/api/health")
+        assert response.headers.get("X-Request-ID")
+        assert response.headers.get("X-Process-Time-Ms")
+
+
+class TestPlatforms:
+    async def test_lists_catalog(self, client: httpx.AsyncClient) -> None:
+        response = await client.get("/api/platforms")
+        assert response.status_code == 200
+
+        catalog = response.json()
+        names = {entry["name"] for entry in catalog}
+        assert {"小红书", "抖音", "电商主图"} <= names
+
+
+class TestGenerate:
+    async def test_end_to_end(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        response = await client.post("/api/campaigns/generate", json=sample_payload)
+        assert response.status_code == 200, response.text
+
+        record = response.json()
+        assert [step["agent"] for step in record["steps"]] == EXPECTED_AGENT_ORDER
+        assert set(record["final_assets"]) == {"小红书", "抖音", "电商主图"}
+        assert record["score"]["overall_score"] == 84
+        assert record["warnings"] == []
+
+    async def test_assets_keep_legacy_wire_shape(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """`copy` / `image.status` / `size` 这些字段名必须保持不变，前端才不用改。"""
+        response = await client.post("/api/campaigns/generate", json=sample_payload)
+        asset = response.json()["final_assets"]["小红书"]
+
+        assert {"headline", "copy", "cta", "size", "image"} <= set(asset)
+        assert asset["image"]["status"] == "demo"
+        assert asset["image"]["image_url"].startswith("data:image/svg+xml")
+
+    async def test_unknown_platform_gets_warning_not_error(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        payload = dict(sample_payload, platforms=["小红书", "某个没收录的平台"])
+        response = await client.post("/api/campaigns/generate", json=payload)
+
+        assert response.status_code == 200
+        record = response.json()
+        assert any("未收录" in warning for warning in record["warnings"])
+        assert record["final_assets"]["某个没收录的平台"]["size"] == "1024x1024"
+
+    async def test_alias_platforms_are_deduplicated(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        payload = dict(sample_payload, platforms=["小红书", "xiaohongshu", "xhs"])
+        response = await client.post("/api/campaigns/generate", json=payload)
+
+        assert response.status_code == 200
+        assert list(response.json()["final_assets"]) == ["小红书"]
+
+    async def test_too_many_platforms_rejected(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        payload = dict(
+            sample_payload,
+            platforms=["小红书", "抖音", "电商主图", "朋友圈海报", "知乎"],
+        )
+        response = await client.post("/api/campaigns/generate", json=payload)
+
+        assert response.status_code == 422
+        assert "平台数量最多" in response.text
+
+    async def test_missing_required_field_rejected(self, client: httpx.AsyncClient) -> None:
+        response = await client.post("/api/campaigns/generate", json={"product_name": "x"})
+        assert response.status_code == 422
+
+    async def test_blank_platform_list_rejected(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        payload = dict(sample_payload, platforms=["  ", ""])
+        response = await client.post("/api/campaigns/generate", json=payload)
+        assert response.status_code == 422
+
+
+class TestHistory:
+    async def test_generated_record_is_listed(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        created = (await client.post("/api/campaigns/generate", json=sample_payload)).json()
+
+        response = await client.get("/api/campaigns")
+        assert response.status_code == 200
+
+        summaries = response.json()
+        match = [item for item in summaries if item["id"] == created["id"]]
+        assert len(match) == 1
+        assert match[0]["product_name"] == sample_payload["product_name"]
+        assert match[0]["overall_score"] == 84
+
+    async def test_detail_returns_full_record(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        created = (await client.post("/api/campaigns/generate", json=sample_payload)).json()
+
+        response = await client.get(f"/api/campaigns/{created['id']}")
+        assert response.status_code == 200
+        assert response.json()["id"] == created["id"]
+
+    async def test_unknown_id_returns_404(self, client: httpx.AsyncClient) -> None:
+        response = await client.get("/api/campaigns/00000000-0000-0000-0000-000000000000")
+        assert response.status_code == 404
+
+    async def test_unsafe_id_returns_404(self, client: httpx.AsyncClient) -> None:
+        """路径穿越尝试必须被挡住，而不是读到项目外的文件。"""
+        response = await client.get("/api/campaigns/..%2F..%2Frequirements.txt")
+        assert response.status_code == 404
+
+    async def test_limit_is_validated(self, client: httpx.AsyncClient) -> None:
+        assert (await client.get("/api/campaigns?limit=0")).status_code == 422
+        assert (await client.get("/api/campaigns?limit=999")).status_code == 422
+
+
+class TestStaticAndRouting:
+    async def test_serves_frontend_at_root(self, client: httpx.AsyncClient) -> None:
+        response = await client.get("/")
+        assert response.status_code == 200
+        assert "创视 Agent" in response.text
+
+    @pytest.mark.parametrize("asset", ["/styles.css", "/app.js"])
+    async def test_serves_assets(self, client: httpx.AsyncClient, asset: str) -> None:
+        assert (await client.get(asset)).status_code == 200
+
+    async def test_api_prefix_not_swallowed_by_static_mount(
+        self,
+        client: httpx.AsyncClient,
+    ) -> None:
+        """`/` 挂载在最后，不能把未定义的 /api 路径转成 HTML 响应。"""
+        response = await client.get("/api/does-not-exist")
+        assert response.status_code == 404
+        assert "text/html" not in response.headers.get("content-type", "")

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>创视 Agent</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="panel input-panel">
+        <div>
+          <p class="eyebrow">VisionCrew-Agent</p>
+          <h1>创视 Agent</h1>
+          <p class="subtitle">面向 OPC 的多智能体营销内容生成与自优化系统</p>
+        </div>
+
+        <form id="campaign-form">
+          <label>
+            产品名称
+            <input name="product_name" value="轻量便携咖啡杯" required />
+          </label>
+          <label>
+            产品信息
+            <textarea name="product_info" rows="5" required>一款适合通勤、露营和办公室使用的保温咖啡杯，主打轻便、防漏、长效保温和高颜值。</textarea>
+          </label>
+          <label>
+            目标人群
+            <input name="target_audience" value="20-35 岁城市白领、咖啡爱好者、轻户外用户" required />
+          </label>
+          <label>
+            品牌调性
+            <input name="brand_tone" value="清爽、专业、有生活方式感" />
+          </label>
+          <label>
+            平台，用逗号分隔
+            <input name="platforms" value="小红书,抖音,电商主图" />
+          </label>
+          <label>
+            营销目标
+            <input name="goal" value="提升新品首购转化" />
+          </label>
+          <button type="submit">生成营销方案</button>
+        </form>
+
+        <div class="hint-box">
+          <p class="eyebrow">可用平台</p>
+          <div id="platform-list" class="platform-list">
+            <span class="platform-chip">加载中…</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel output-panel">
+        <div class="output-header">
+          <div>
+            <p class="eyebrow">Agent Workspace</p>
+            <h2>协作结果</h2>
+          </div>
+          <span id="status">等待输入</span>
+        </div>
+        <div id="warnings" class="warnings"></div>
+        <div id="score" class="score-box"></div>
+        <div id="steps" class="steps"></div>
+        <div id="assets" class="assets"></div>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

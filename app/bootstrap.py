@@ -1,0 +1,86 @@
+"""组装根（composition root）。
+
+「谁依赖谁」这件事只在这里决定一次。其他模块都通过构造函数接收依赖，
+因此测试时可以把任意一个部件换成假实现，不需要 monkeypatch。
+
+想换存储后端、换模型 Provider、加一个 Agent，改的都是这个文件。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import httpx
+
+from app.agents.copywriter import CopywriterAgent
+from app.agents.optimizer import OptimizerAgent
+from app.agents.reviewer import ReviewerAgent
+from app.agents.strategy import StrategyAgent
+from app.agents.visual import VisualAgent
+from app.clients.base import ImageClient, LLMClient
+from app.clients.factory import build_image_client, build_llm_client
+from app.config import Settings
+from app.logging_setup import get_logger
+from app.pipeline.composer import AssetComposer
+from app.pipeline.orchestrator import CampaignOrchestrator
+from app.storage.base import CampaignRepository
+from app.storage.json_repo import JsonCampaignRepository
+
+logger = get_logger(__name__)
+
+
+@dataclass(slots=True)
+class AppContainer:
+    """进程级共享依赖。放在 `app.state.container` 上供路由取用。"""
+
+    settings: Settings
+    http: httpx.AsyncClient
+    llm: LLMClient
+    image: ImageClient
+    orchestrator: CampaignOrchestrator
+    repository: CampaignRepository
+
+    async def aclose(self) -> None:
+        """释放资源。顺序与创建相反。"""
+        await self.image.aclose()
+        await self.llm.aclose()
+        await self.http.aclose()
+
+
+def build_container(settings: Settings) -> AppContainer:
+    settings.ensure_directories()
+
+    # 整个进程共用一个连接池。原实现每次调用都新建 AsyncClient，
+    # 在「5 个 Agent 串行 + N 个平台」的场景下丢掉了全部连接复用。
+    http = httpx.AsyncClient(timeout=30.0)
+
+    llm = build_llm_client(settings, http)
+    image = build_image_client(settings, http)
+
+    logger.info(
+        "模型层就绪：LLM=%s，Image=%s",
+        type(llm).__name__,
+        type(image).__name__,
+    )
+
+    orchestrator = CampaignOrchestrator(
+        strategy=StrategyAgent(llm),
+        copywriter=CopywriterAgent(llm),
+        visual=VisualAgent(llm),
+        reviewer=ReviewerAgent(llm),
+        optimizer=OptimizerAgent(llm),
+        composer=AssetComposer(image, max_concurrent=settings.max_concurrent_images),
+    )
+    repository = JsonCampaignRepository(settings.data_dir)
+
+    return AppContainer(
+        settings=settings,
+        http=http,
+        llm=llm,
+        image=image,
+        orchestrator=orchestrator,
+        repository=repository,
+    )
+
+
+__all__ = ["AppContainer", "build_container"]
