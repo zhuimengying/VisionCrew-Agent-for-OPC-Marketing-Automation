@@ -57,6 +57,9 @@ python scripts/smoke_test.py             # 端到端冒烟，不需要 pytest
 
 这一节是团队约定，改动请先在群里说一声。
 
+> **从没用过 Git / GitHub 的成员，请先读 [`docs/WORKFLOW.md`](docs/WORKFLOW.md)。**
+> 那一份讲概念、具体命令、常见报错翻译和出错后怎么救；本节只讲团队规范。
+
 ### 2.1 仓库初始化（只需一个人做一次）
 
 > ⚠️ 做这一步之前，先确认 `.env.example` 里**没有真实密钥**。
