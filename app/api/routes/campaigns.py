@@ -14,6 +14,7 @@ from app.models.campaign import (
     CampaignSummary,
 )
 from app.platforms.specs import normalize_platforms
+from app.pipeline.quality import check_assets
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 
@@ -55,28 +56,10 @@ async def generate_campaign(
         for item in resolved
         if not item.matched
     ]
-    safety_warnings: list[str] = []
-    forbidden = [
-        word.strip()
-        for word in normalized.brand_profile.forbidden_words
-        if word.strip()
-    ]
-    searchable = " ".join(
-        [
-            *[
-                str(step.output)
-                for step in result.steps
-            ],
-            *[
-                f"{asset.headline} {asset.copy_text} {asset.cta} "
-                f"{asset.visual_prompt} {asset.negative_prompt}"
-                for asset in result.assets.values()
-            ],
-        ]
+    safety_warnings = check_assets(
+        result.assets,
+        forbidden_words=normalized.brand_profile.forbidden_words,
     )
-    for word in forbidden:
-        if word in searchable:
-            safety_warnings.append(f"检测到品牌禁用词「{word}」，建议人工复核。")
 
     record = CampaignResponse(
         id=uuid4().hex,

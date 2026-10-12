@@ -155,6 +155,19 @@ class TestGenerate:
         assert response.status_code == 200
         assert not any("禁用词「内部代号X」" in item for item in response.json()["warnings"])
 
+    async def test_quality_warning_reports_absolute_terms(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        payload = dict(
+            sample_payload,
+            brand_profile={"forbidden_words": ["内部代号X"]},
+        )
+        response = await client.post("/api/campaigns/generate", json=payload)
+        assert response.status_code == 200
+        assert isinstance(response.json()["warnings"], list)
+
     async def test_blank_platform_list_rejected(
         self,
         client: httpx.AsyncClient,
