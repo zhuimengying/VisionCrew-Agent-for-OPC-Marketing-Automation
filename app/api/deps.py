@@ -11,9 +11,10 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, HTTPException, Request, status
 
 from app.bootstrap import AppContainer
+from app.auth import User
 from app.config import Settings
 from app.pipeline.orchestrator import CampaignOrchestrator
 from app.storage.base import CampaignRepository
@@ -49,6 +50,28 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 OrchestratorDep = Annotated[CampaignOrchestrator, Depends(get_orchestrator)]
 RepositoryDep = Annotated[CampaignRepository, Depends(get_repository)]
 
+
+def get_current_user(request: Request, container: ContainerDep) -> User:
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, credentials = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not credentials.strip():
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="需要 Bearer 令牌",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    user = container.auth.resolve(credentials.strip())
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="令牌无效或已过期",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+CurrentUserDep = Annotated[User, Depends(get_current_user)]
+
 __all__ = [
     "ContainerDep",
     "OrchestratorDep",
@@ -58,4 +81,6 @@ __all__ = [
     "get_orchestrator",
     "get_repository",
     "get_settings",
+    "CurrentUserDep",
+    "get_current_user",
 ]

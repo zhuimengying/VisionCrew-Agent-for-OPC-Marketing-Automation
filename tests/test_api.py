@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import httpx
 import pytest
+from uuid import uuid4
 
 EXPECTED_AGENT_ORDER = ["strategy", "copywriter", "visual", "reviewer", "optimizer"]
 
@@ -30,6 +31,49 @@ class TestHealth:
         response = await client.get("/api/health")
         assert response.headers.get("X-Request-ID")
         assert response.headers.get("X-Process-Time-Ms")
+
+
+class TestAuth:
+    async def test_register_returns_token_and_me(self, client: httpx.AsyncClient) -> None:
+        username = f"alice-{uuid4().hex[:8]}"
+        response = await client.post(
+            "/api/auth/register",
+            json={"username": username, "password": "password123"},
+        )
+        assert response.status_code == 201
+        body = response.json()
+        assert body["token_type"] == "bearer"
+        assert body["expires_in"] == 24 * 3600
+        assert body["user"]["username"] == username
+        assert "password" not in response.text
+
+        me = await client.get(
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {body['access_token']}"},
+        )
+        assert me.status_code == 200
+        assert me.json() == body["user"]
+
+    async def test_duplicate_and_invalid_login(self, client: httpx.AsyncClient) -> None:
+        payload = {"username": f"alice-{uuid4().hex[:8]}", "password": "password123"}
+        assert (await client.post("/api/auth/register", json=payload)).status_code == 201
+        duplicate = await client.post("/api/auth/register", json=payload)
+        assert duplicate.status_code == 400
+        failed = await client.post(
+            "/api/auth/login",
+            json={"username": "alice", "password": "wrongpass"},
+        )
+        assert failed.status_code == 401
+        assert failed.headers["WWW-Authenticate"] == "Bearer"
+
+    async def test_me_requires_valid_bearer_token(self, client: httpx.AsyncClient) -> None:
+        missing = await client.get("/api/auth/me")
+        assert missing.status_code == 401
+        invalid = await client.get(
+            "/api/auth/me",
+            headers={"Authorization": "Bearer invalid-token"},
+        )
+        assert invalid.status_code == 401
 
 
 class TestPlatforms:

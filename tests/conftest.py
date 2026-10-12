@@ -38,6 +38,7 @@ def demo_settings(work_dir: Path) -> Settings:
         _env_file=None,
         demo_mode=True,
         data_dir=work_dir / "data",
+        sqlite_path=work_dir / "data" / "visioncrew.db",
         static_dir=PROJECT_ROOT / "static",
     )
 
