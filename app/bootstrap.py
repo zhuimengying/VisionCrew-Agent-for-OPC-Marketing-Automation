@@ -70,6 +70,9 @@ def build_container(settings: Settings) -> AppContainer:
         reviewer=ReviewerAgent(llm),
         optimizer=OptimizerAgent(llm),
         composer=AssetComposer(image, max_concurrent=settings.max_concurrent_images),
+        optimization_enabled=settings.optimization_enabled,
+        optimization_score_threshold=settings.optimization_score_threshold,
+        optimization_max_iterations=settings.optimization_max_iterations,
     )
     repository = JsonCampaignRepository(settings.data_dir)
 

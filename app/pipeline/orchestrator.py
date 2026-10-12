@@ -36,6 +36,9 @@ class CampaignResult:
     review: ReviewOutput = field(default_factory=ReviewOutput)
     warnings: list[str] = field(default_factory=list)
     duration_ms: int = 0
+    iteration_count: int = 0
+    selected_iteration: int = 0
+    iteration_history: list[dict[str, object]] = field(default_factory=list)
 
 
 class CampaignOrchestrator:
@@ -48,6 +51,9 @@ class CampaignOrchestrator:
         reviewer: ReviewerAgent,
         optimizer: OptimizerAgent,
         composer: AssetComposer,
+        optimization_enabled: bool = True,
+        optimization_score_threshold: int = 75,
+        optimization_max_iterations: int = 1,
     ) -> None:
         self._strategy = strategy
         self._copywriter = copywriter
@@ -55,6 +61,9 @@ class CampaignOrchestrator:
         self._reviewer = reviewer
         self._optimizer = optimizer
         self._composer = composer
+        self._optimization_enabled = optimization_enabled
+        self._optimization_score_threshold = optimization_score_threshold
+        self._optimization_max_iterations = max(0, optimization_max_iterations)
         self._logger = get_logger(__name__)
 
     async def run(self, request: CampaignRequest) -> CampaignResult:
@@ -71,6 +80,38 @@ class CampaignOrchestrator:
         ctx.optimization = await self._run_step(self._optimizer, ctx, steps)
 
         assets = await self._composer.compose(ctx)
+        selected_review = ctx.review or ReviewOutput()
+        iteration_history: list[dict[str, object]] = [
+            {"iteration": 0, "score": selected_review.overall_score, "selected": True}
+        ]
+        iteration_count = 0
+        selected_iteration = 0
+
+        # 仅在初始评分低于阈值时重跑一次生成链路，避免演示模式无谓增加调用。
+        if (
+            self._optimization_enabled
+            and self._optimization_max_iterations > 0
+            and ctx.review is not None
+            and ctx.review.overall_score < self._optimization_score_threshold
+        ):
+            previous_review = selected_review
+            previous_score = previous_review.overall_score
+            ctx.copy = await self._run_step(self._copywriter, ctx, steps)
+            ctx.visual = await self._run_step(self._visual, ctx, steps)
+            ctx.review = await self._run_step(self._reviewer, ctx, steps)
+            candidate_assets = await self._composer.compose(ctx)
+            candidate_score = ctx.review.overall_score
+            iteration_count = 1
+            selected_iteration = 1 if candidate_score > previous_score else 0
+            if selected_iteration:
+                assets = candidate_assets
+                selected_review = ctx.review
+            else:
+                ctx.review = previous_review
+            iteration_history = [
+                {"iteration": 0, "score": previous_score, "selected": selected_iteration == 0},
+                {"iteration": 1, "score": candidate_score, "selected": selected_iteration == 1},
+            ]
 
         duration_ms = int((time.perf_counter() - started) * 1000)
         self._logger.info(
@@ -84,9 +125,12 @@ class CampaignOrchestrator:
         return CampaignResult(
             steps=steps,
             assets=assets,
-            review=ctx.review or ReviewOutput(),
+            review=selected_review,
             warnings=list(ctx.warnings),
             duration_ms=duration_ms,
+            iteration_count=iteration_count,
+            selected_iteration=selected_iteration,
+            iteration_history=iteration_history,
         )
 
     async def _run_step(

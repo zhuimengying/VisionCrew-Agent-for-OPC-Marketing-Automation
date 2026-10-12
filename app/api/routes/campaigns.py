@@ -65,6 +65,9 @@ async def generate_campaign(
         score=result.review,
         warnings=unmatched + result.warnings,
         duration_ms=result.duration_ms,
+        iteration_count=result.iteration_count,
+        selected_iteration=result.selected_iteration,
+        iteration_history=result.iteration_history,
     )
     container.repository.save(record)
     return record

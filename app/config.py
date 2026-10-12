@@ -56,6 +56,9 @@ class Settings(BaseSettings):
     max_platforms: int = 4
     max_concurrent_images: int = 4
     history_limit: int = 100
+    optimization_enabled: bool = True
+    optimization_score_threshold: int = 75
+    optimization_max_iterations: int = 1
     #: 环境变量写法：CORS_ORIGINS='["https://example.com"]'
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
 

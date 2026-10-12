@@ -80,6 +80,9 @@ class CampaignResponse(BaseModel):
     #: 降级/异常等需要让使用者知道的情况
     warnings: list[str] = Field(default_factory=list)
     duration_ms: int = 0
+    iteration_count: int = 0
+    selected_iteration: int = 0
+    iteration_history: list[dict[str, Any]] = Field(default_factory=list)
 
     def to_summary(self) -> CampaignSummary:
         return CampaignSummary(
