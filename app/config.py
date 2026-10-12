@@ -137,6 +137,14 @@ class Settings(BaseSettings):
                 "enabled": self.image_enabled,
                 "model": self.image_model,
             },
+            "storage": {
+                "backend": self.storage_backend,
+                "sqlite_path": str(self.sqlite_path) if self.storage_backend == "sqlite" else None,
+            },
+            "tasks": {
+                "async_enabled": True,
+                "retention_hours": self.task_retention_hours,
+            },
         }
 
 

@@ -19,6 +19,8 @@ class TestHealth:
         assert body["demo_mode"] is True
         assert body["llm"]["enabled"] is False
         assert body["image"]["enabled"] is False
+        assert body["storage"]["backend"] == "json"
+        assert body["tasks"]["async_enabled"] is True
 
     async def test_does_not_leak_secrets(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/api/health")
