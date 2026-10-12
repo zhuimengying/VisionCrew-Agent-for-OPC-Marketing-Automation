@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+from uuid import uuid4
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -12,6 +14,7 @@ from app.errors import StorageError
 from app.models.assets import PlatformAsset
 from app.models.campaign import CampaignRequest, CampaignResponse
 from app.storage.json_repo import JsonCampaignRepository
+from app.storage.sqlite_repo import SqliteCampaignRepository
 
 _ID_OLD = "11111111-1111-1111-1111-111111111111"
 _ID_NEW = "22222222-2222-2222-2222-222222222222"
@@ -157,3 +160,33 @@ class TestSerializedFormat:
         loaded = repo.get(_ID_OLD)
         assert loaded is not None
         assert loaded.final_assets["小红书"].copy_text == "测试文案"
+
+
+class TestSqliteRepository:
+    @pytest.fixture
+    def repo(self, work_dir: Path) -> SqliteCampaignRepository:
+        database_path = work_dir / "data" / f"visioncrew-{uuid4().hex}.db"
+        return SqliteCampaignRepository(database_path)
+
+    def test_roundtrip_and_list(self, repo: SqliteCampaignRepository) -> None:
+        repo.save(_record(_ID_OLD, datetime(2026, 1, 1), product="较旧产品"))
+        repo.save(_record(_ID_NEW, datetime(2026, 1, 2), product="最新产品"))
+
+        loaded = repo.get(_ID_NEW)
+        assert loaded is not None
+        assert loaded.request.product_name == "最新产品"
+        assert [item.id for item in repo.list()] == [_ID_NEW, _ID_OLD]
+
+    def test_upsert_keeps_one_record(self, repo: SqliteCampaignRepository) -> None:
+        # 使用独立实例，避免不同测试运行器对类内 fixture 的缓存策略影响断言。
+        repo = SqliteCampaignRepository(repo._path.with_name(f"upsert-{uuid4().hex}.db"))
+        repo.save(_record(_ID_OLD, datetime(2026, 1, 1), product="旧名称"))
+        repo.save(_record(_ID_OLD, datetime(2026, 1, 2), product="新名称"))
+
+        assert len(repo.list()) == 1
+        assert repo.get(_ID_OLD).request.product_name == "新名称"
+
+    def test_rejects_unsafe_ids(self, repo: SqliteCampaignRepository) -> None:
+        assert repo.get("../../outside") is None
+        with pytest.raises(StorageError):
+            repo.save(_record("../../outside", datetime(2026, 1, 1)))

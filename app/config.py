@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     max_platforms: int = 4
     max_concurrent_images: int = 4
     history_limit: int = 100
+    storage_backend: str = "json"
     optimization_enabled: bool = True
     optimization_score_threshold: int = 75
     optimization_max_iterations: int = 1
@@ -64,13 +65,22 @@ class Settings(BaseSettings):
 
     # ---- 路径（始终为绝对路径）----
     data_dir: Path = PROJECT_ROOT / "data"
+    sqlite_path: Path = PROJECT_ROOT / "data" / "visioncrew.db"
     static_dir: Path = PROJECT_ROOT / "static"
 
-    @field_validator("data_dir", "static_dir", mode="after")
+    @field_validator("data_dir", "static_dir", "sqlite_path", mode="after")
     @classmethod
     def _to_absolute(cls, value: Path) -> Path:
         """把相对路径按项目根目录展开，保证与启动位置无关。"""
         return value if value.is_absolute() else (PROJECT_ROOT / value).resolve()
+
+    @field_validator("storage_backend", mode="after")
+    @classmethod
+    def _normalize_storage_backend(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if normalized not in {"json", "sqlite"}:
+            raise ValueError("storage_backend 只能是 json 或 sqlite")
+        return normalized
 
     @field_validator("log_level", mode="after")
     @classmethod

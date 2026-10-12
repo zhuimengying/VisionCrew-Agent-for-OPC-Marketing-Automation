@@ -25,6 +25,7 @@ from app.pipeline.composer import AssetComposer
 from app.pipeline.orchestrator import CampaignOrchestrator
 from app.storage.base import CampaignRepository
 from app.storage.json_repo import JsonCampaignRepository
+from app.storage.sqlite_repo import SqliteCampaignRepository
 
 logger = get_logger(__name__)
 
@@ -74,7 +75,11 @@ def build_container(settings: Settings) -> AppContainer:
         optimization_score_threshold=settings.optimization_score_threshold,
         optimization_max_iterations=settings.optimization_max_iterations,
     )
-    repository = JsonCampaignRepository(settings.data_dir)
+    repository: CampaignRepository
+    if settings.storage_backend == "sqlite":
+        repository = SqliteCampaignRepository(settings.sqlite_path)
+    else:
+        repository = JsonCampaignRepository(settings.data_dir)
 
     return AppContainer(
         settings=settings,
