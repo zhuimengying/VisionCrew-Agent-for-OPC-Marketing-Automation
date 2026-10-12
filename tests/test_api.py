@@ -166,6 +166,18 @@ class TestHistory:
         assert response.status_code == 200
         assert response.json()["id"] == created["id"]
 
+    async def test_export_returns_markdown(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        created = (await client.post("/api/campaigns/generate", json=sample_payload)).json()
+        response = await client.get(f"/api/campaigns/{created['id']}/export")
+        assert response.status_code == 200
+        assert "text/markdown" in response.headers["content-type"]
+        assert sample_payload["product_name"] in response.text
+        assert "小红书" in response.text
+
     async def test_unknown_id_returns_404(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/api/campaigns/00000000-0000-0000-0000-000000000000")
         assert response.status_code == 404

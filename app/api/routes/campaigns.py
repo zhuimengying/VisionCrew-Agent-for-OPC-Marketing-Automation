@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 
 from app.api.deps import ContainerDep
 from app.models.campaign import (
@@ -91,6 +91,53 @@ async def get_campaign(campaign_id: str, container: ContainerDep) -> CampaignRes
             detail=f"未找到记录 {campaign_id}",
         )
     return record
+
+
+@router.get(
+    "/{campaign_id}/export",
+    response_class=Response,
+    summary="导出单次生成结果为 Markdown",
+)
+async def export_campaign(campaign_id: str, container: ContainerDep) -> Response:
+    record = container.repository.get(campaign_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"未找到记录 {campaign_id}")
+
+    lines = [
+        f"# {record.request.product_name} 营销方案",
+        "",
+        f"- 生成时间：{record.created_at.isoformat()}",
+        f"- 综合评分：{record.score.overall_score}",
+        f"- 选中版本：第 {record.selected_iteration} 版",
+        "",
+        "## 产品信息",
+        record.request.product_info,
+        "",
+        "## 核心文案",
+        f"- 标题：{record.steps[1].output.get('headline', '') if len(record.steps) > 1 else ''}",
+        "",
+        "## 平台素材",
+    ]
+    for platform, asset in record.final_assets.items():
+        lines.extend(
+            [
+                f"### {platform}",
+                f"- 尺寸：{asset.size}",
+                f"- 标题：{asset.headline}",
+                f"- 文案：{asset.copy_text}",
+                f"- CTA：{asset.cta}",
+                f"- 图片状态：{asset.image.status}",
+                "",
+            ]
+        )
+    if record.warnings:
+        lines.extend(["## 注意事项", *[f"- {item}" for item in record.warnings], ""])
+
+    return Response(
+        content="\n".join(lines),
+        media_type="text/markdown",
+        headers={"Content-Disposition": f'attachment; filename="{record.id}.md"'},
+    )
 
 
 __all__ = ["router"]
