@@ -52,7 +52,10 @@
             默认行动按钮
             <input name="default_cta" placeholder="可选，例如：领取试用" />
           </label>
-          <button type="submit">生成营销方案</button>
+          <div class="form-actions">
+            <button type="submit">生成营销方案</button>
+            <button id="async-generate" class="secondary-button" type="button">异步生成</button>
+          </div>
         </form>
 
         <div class="hint-box">

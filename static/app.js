@@ -23,6 +23,7 @@ const iterationsEl = document.querySelector("#iterations");
 const actionsEl = document.querySelector("#actions");
 const historyEl = document.querySelector("#history");
 const refreshHistoryButton = document.querySelector("#refresh-history");
+const asyncButton = document.querySelector("#async-generate");
 let latestResultId = null;
 
 const IMAGE_STATUS_LABEL = {
@@ -178,6 +179,61 @@ function renderResult(result) {
   renderAssets(result.final_assets);
 }
 
+function formPayload() {
+  const data = new FormData(form);
+  return {
+    product_name: data.get("product_name"),
+    product_info: data.get("product_info"),
+    target_audience: data.get("target_audience"),
+    brand_tone: data.get("brand_tone"),
+    platforms: String(data.get("platforms"))
+      .split(",").map((item) => item.trim()).filter(Boolean),
+    goal: data.get("goal"),
+    brand_profile: {
+      name: data.get("brand_name"),
+      forbidden_words: String(data.get("forbidden_words") || "")
+        .split(",").map((item) => item.trim()).filter(Boolean),
+      default_cta: data.get("default_cta"),
+    },
+  };
+}
+
+async function runAsyncGeneration() {
+  const payload = formPayload();
+  asyncButton.disabled = true;
+  statusEl.textContent = "任务排队中";
+  clearResults();
+  try {
+    const created = await fetch("/api/campaigns/generate/async", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(payload),
+    });
+    if (!created.ok) throw new Error(await created.text());
+    const taskId = (await created.json()).task_id;
+    for (let attempt = 0; attempt < 120; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      const response = await fetch(`/api/campaigns/tasks/${encodeURIComponent(taskId)}`);
+      if (!response.ok) throw new Error(await response.text());
+      const task = await response.json();
+      statusEl.textContent = `异步任务：${task.status}`;
+      if (task.status === "completed") {
+        renderResult(task.result);
+        await loadHistory();
+        statusEl.textContent = "异步生成完成";
+        return;
+      }
+      if (task.status === "failed") throw new Error(task.error || "异步任务失败");
+    }
+    throw new Error("任务等待超时");
+  } catch (error) {
+    statusEl.textContent = "异步生成失败";
+    stepsEl.replaceChildren(el("article", "card", String(error)));
+  } finally {
+    asyncButton.disabled = false;
+  }
+}
+
 async function loadHistory() {
   historyEl.replaceChildren();
   try {
@@ -227,25 +283,7 @@ async function loadPlatforms() {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const button = form.querySelector("button");
-  const data = new FormData(form);
-
-  const payload = {
-    product_name: data.get("product_name"),
-    product_info: data.get("product_info"),
-    target_audience: data.get("target_audience"),
-    brand_tone: data.get("brand_tone"),
-    platforms: String(data.get("platforms"))
-      .split(",")
-      .map((item) => item.trim())
-      .filter(Boolean),
-    goal: data.get("goal"),
-    brand_profile: {
-      name: data.get("brand_name"),
-      forbidden_words: String(data.get("forbidden_words") || "")
-        .split(",").map((item) => item.trim()).filter(Boolean),
-      default_cta: data.get("default_cta"),
-    },
-  };
+  const payload = formPayload();
 
   button.disabled = true;
   statusEl.textContent = "Agent 协作中";
@@ -281,3 +319,4 @@ form.addEventListener("submit", async (event) => {
 loadPlatforms();
 loadHistory();
 refreshHistoryButton.addEventListener("click", loadHistory);
+asyncButton.addEventListener("click", runAsyncGeneration);

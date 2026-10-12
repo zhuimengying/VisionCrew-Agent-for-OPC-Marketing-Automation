@@ -262,6 +262,13 @@ class TestStaticAndRouting:
     async def test_serves_assets(self, client: httpx.AsyncClient, asset: str) -> None:
         assert (await client.get(asset)).status_code == 200
 
+    async def test_frontend_exposes_async_generation_controls(self, client: httpx.AsyncClient) -> None:
+        page = (await client.get("/")).text
+        script = (await client.get("/app.js")).text
+        assert "async-generate" in page
+        assert "generate/async" in script
+        assert "任务等待超时" in script
+
     async def test_api_prefix_not_swallowed_by_static_mount(
         self,
         client: httpx.AsyncClient,
