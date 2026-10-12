@@ -27,6 +27,7 @@ from app.storage.base import CampaignRepository
 from app.storage.json_repo import JsonCampaignRepository
 from app.storage.sqlite_repo import SqliteCampaignRepository
 from app.api.tasks import TaskStore
+from app.auth import AuthStore
 
 logger = get_logger(__name__)
 
@@ -42,6 +43,7 @@ class AppContainer:
     orchestrator: CampaignOrchestrator
     repository: CampaignRepository
     task_store: TaskStore
+    auth: AuthStore
 
     async def aclose(self) -> None:
         """释放资源。顺序与创建相反。"""
@@ -91,6 +93,7 @@ def build_container(settings: Settings) -> AppContainer:
         orchestrator=orchestrator,
         repository=repository,
         task_store=TaskStore(settings.sqlite_path, settings.task_retention_hours),
+        auth=AuthStore(settings.sqlite_path, settings.auth_token_hours),
     )
 
 
