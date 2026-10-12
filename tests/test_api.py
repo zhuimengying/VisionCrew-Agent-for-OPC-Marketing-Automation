@@ -67,6 +67,7 @@ class TestAuth:
         assert failed.headers["WWW-Authenticate"] == "Bearer"
 
     async def test_me_requires_valid_bearer_token(self, client: httpx.AsyncClient) -> None:
+        client.headers.pop("Authorization", None)
         missing = await client.get("/api/auth/me")
         assert missing.status_code == 401
         invalid = await client.get(
@@ -87,6 +88,11 @@ class TestPlatforms:
 
 
 class TestGenerate:
+    async def test_campaign_api_requires_login(self, client: httpx.AsyncClient) -> None:
+        client.headers.pop("Authorization", None)
+        response = await client.get("/api/campaigns")
+        assert response.status_code == 401
+
     async def test_async_generation_can_be_polled(
         self,
         client: httpx.AsyncClient,

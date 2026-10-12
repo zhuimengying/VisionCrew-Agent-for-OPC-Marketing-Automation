@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+from uuid import uuid4
 from pathlib import Path
 from typing import AsyncIterator, Iterator
 
@@ -56,6 +57,11 @@ async def app(demo_settings: Settings) -> AsyncIterator[object]:
 async def client(app) -> AsyncIterator[httpx.AsyncClient]:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as http_client:
+        registered = await http_client.post(
+            "/api/auth/register",
+                json={"username": f"test-user-{uuid4().hex[:8]}", "password": "password123"},
+        )
+        http_client.headers["Authorization"] = f"Bearer {registered.json()['access_token']}"
         yield http_client
 
 
