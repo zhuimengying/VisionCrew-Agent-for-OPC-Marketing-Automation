@@ -84,8 +84,15 @@ class CampaignOrchestrator:
         assets = await self._composer.compose(ctx)
         ctx.optimization = optimization
         selected_review = ctx.review or ReviewOutput()
+        initial_snapshot = self._snapshot(
+            iteration=0,
+            review=selected_review,
+            ctx=ctx,
+            assets=assets,
+            selected=True,
+        )
         iteration_history: list[dict[str, object]] = [
-            {"iteration": 0, "score": selected_review.overall_score, "selected": True}
+            initial_snapshot
         ]
         iteration_count = 0
         selected_iteration = 0
@@ -108,7 +115,8 @@ class CampaignOrchestrator:
                 )
             ctx.review = await self._run_step(self._reviewer, ctx, steps)
             candidate_assets = await self._composer.compose(ctx)
-            candidate_score = ctx.review.overall_score
+            candidate_review = ctx.review
+            candidate_score = candidate_review.overall_score
             iteration_count = 1
             selected_iteration = 1 if candidate_score > previous_score else 0
             if selected_iteration:
@@ -116,9 +124,18 @@ class CampaignOrchestrator:
                 selected_review = ctx.review
             else:
                 ctx.review = previous_review
+            candidate_snapshot = self._snapshot(
+                iteration=1,
+                review=candidate_review,
+                ctx=ctx,
+                assets=candidate_assets,
+                selected=selected_iteration == 1,
+            )
+            if selected_iteration == 0:
+                initial_snapshot["selected"] = True
             iteration_history = [
-                {"iteration": 0, "score": previous_score, "selected": selected_iteration == 0},
-                {"iteration": 1, "score": candidate_score, "selected": selected_iteration == 1},
+                initial_snapshot,
+                candidate_snapshot,
             ]
 
         duration_ms = int((time.perf_counter() - started) * 1000)
@@ -140,6 +157,25 @@ class CampaignOrchestrator:
             selected_iteration=selected_iteration,
             iteration_history=iteration_history,
         )
+
+    @staticmethod
+    def _snapshot(
+        *,
+        iteration: int,
+        review: ReviewOutput,
+        ctx: CampaignContext,
+        assets: dict[str, PlatformAsset],
+        selected: bool,
+    ) -> dict[str, object]:
+        """保存可读的版本摘要，避免历史记录只能看到一个最终分数。"""
+        return {
+            "iteration": iteration,
+            "score": review.overall_score,
+            "selected": selected,
+            "headline": ctx.copy.headline if ctx.copy else "",
+            "visual_prompt": ctx.visual.image_prompt if ctx.visual else "",
+            "platforms": list(assets),
+        }
 
     async def _run_step(
         self,

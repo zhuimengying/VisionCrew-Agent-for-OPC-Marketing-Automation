@@ -63,11 +63,14 @@ async def generate_campaign(
     ]
     searchable = " ".join(
         [
-            normalized.product_name,
-            normalized.product_info,
             *[
                 str(step.output)
                 for step in result.steps
+            ],
+            *[
+                f"{asset.headline} {asset.copy_text} {asset.cta} "
+                f"{asset.visual_prompt} {asset.negative_prompt}"
+                for asset in result.assets.values()
             ],
         ]
     )

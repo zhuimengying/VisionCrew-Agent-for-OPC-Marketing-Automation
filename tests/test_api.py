@@ -141,6 +141,20 @@ class TestGenerate:
         assert response.status_code == 200
         assert any("禁用词「咖啡」" in item for item in response.json()["warnings"])
 
+    async def test_forbidden_word_in_product_input_is_not_scanned(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        payload = dict(
+            sample_payload,
+            brand_profile={"forbidden_words": ["内部代号X"]},
+            product_info="这是一款咖啡杯产品，强调便携和防漏。",
+        )
+        response = await client.post("/api/campaigns/generate", json=payload)
+        assert response.status_code == 200
+        assert not any("禁用词「内部代号X」" in item for item in response.json()["warnings"])
+
     async def test_blank_platform_list_rejected(
         self,
         client: httpx.AsyncClient,

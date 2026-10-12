@@ -114,6 +114,8 @@ class TestOrchestrator:
         assert result.iteration_count == 1
         assert result.selected_iteration == 1
         assert result.review.overall_score == 82
+        assert result.iteration_history[0]["headline"]
+        assert result.iteration_history[1]["visual_prompt"] == "optimized candidate prompt"
         assert image.requests[0].prompt != image.requests[1].prompt
         assert image.requests[1].prompt == "optimized candidate prompt"
 
@@ -132,9 +134,9 @@ class TestOrchestrator:
 
         assert result.iteration_count == 0
         assert result.selected_iteration == 0
-        assert result.iteration_history == [
-            {"iteration": 0, "score": 84, "selected": True}
-        ]
+        assert result.iteration_history[0]["iteration"] == 0
+        assert result.iteration_history[0]["score"] == 84
+        assert result.iteration_history[0]["selected"] is True
 
 
 class TestComposer:
