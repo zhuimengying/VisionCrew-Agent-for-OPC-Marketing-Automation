@@ -88,7 +88,7 @@ visioncrew/
 │       ├── base.py          CampaignRepository 协议
 │       └── json_repo.py     JSON 实现（原子写）
 ├── static/                  原生前端
-├── tests/                   103 项测试
+├── tests/                   125 项测试
 ├── scripts/smoke_test.py    不依赖 pytest 的端到端检查
 └── docs/
     ├── ARCHITECTURE.md      本文

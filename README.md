@@ -7,9 +7,9 @@
 
 | | |
 |---|---|
-| 版本 | v0.4.0（可持续迭代版） |
+| 版本 | v1.0.0（最终演示版） |
 | Python | 3.10+（已在 3.13.13 验证） |
-| 测试 | 124 项，全离线，不需要密钥 |
+| 测试 | 125 项，全离线，不需要密钥 |
 | 特色 | 无 API Key 也能跑通完整流程（自动降级为演示数据） |
 
 > **新成员请依次读完第一、二、三节**，之后即可开工。
@@ -56,7 +56,7 @@ cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
 **验证环境是否正常**（改完代码先跑这个）：
 
 ```bash
-python -m pytest -p no:cacheprovider     # 107 项测试，应全绿
+python -m pytest -p no:cacheprovider     # 125 项测试，应全绿
 python scripts/smoke_test.py             # 端到端冒烟，不需要 pytest
 ```
 

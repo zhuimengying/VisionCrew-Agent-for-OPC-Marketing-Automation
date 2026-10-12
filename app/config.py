@@ -31,7 +31,7 @@ class Settings(BaseSettings):
 
     # ---- 应用 ----
     app_name: str = "VisionCrew-Agent"
-    app_version: str = "0.3.0"
+    app_version: str = "1.0.0"
     log_level: str = "INFO"
     demo_mode: bool = False
 
