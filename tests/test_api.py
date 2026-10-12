@@ -226,6 +226,18 @@ class TestHistory:
         assert response.status_code == 200
         assert response.json()["id"] == created["id"]
 
+    async def test_history_can_be_rerun(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        created = (await client.post("/api/campaigns/generate", json=sample_payload)).json()
+        response = await client.post(f"/api/campaigns/{created['id']}/rerun")
+        assert response.status_code == 200
+        rerun = response.json()
+        assert rerun["id"] != created["id"]
+        assert rerun["request"]["product_name"] == sample_payload["product_name"]
+
     async def test_export_returns_markdown(
         self,
         client: httpx.AsyncClient,

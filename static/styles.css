@@ -211,6 +211,20 @@ button:disabled {
   padding: 10px 12px;
 }
 
+.history-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.history-rerun {
+  border: 1px solid #b9c7d8;
+  background: #ffffff;
+  color: #276749;
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
 .history-row span {
   color: #647084;
   font-size: 12px;

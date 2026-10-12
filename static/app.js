@@ -255,7 +255,28 @@ async function loadHistory() {
         const detail = await fetch(`/api/campaigns/${encodeURIComponent(record.id)}`);
         if (detail.ok) renderResult(await detail.json());
       });
-      historyEl.append(row);
+      const rerun = el("button", "history-rerun", "重新生成");
+      rerun.type = "button";
+      rerun.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        rerun.disabled = true;
+        rerun.textContent = "生成中";
+        try {
+          const response = await fetch(
+            `/api/campaigns/${encodeURIComponent(record.id)}/rerun`,
+            {method: "POST"},
+          );
+          if (!response.ok) throw new Error(await response.text());
+          renderResult(await response.json());
+          await loadHistory();
+        } catch (error) {
+          statusEl.textContent = "重新生成失败";
+          stepsEl.replaceChildren(el("article", "card", String(error)));
+        }
+      });
+      const wrapper = el("div", "history-item");
+      wrapper.append(row, rerun);
+      historyEl.append(wrapper);
     }
   } catch {
     historyEl.append(el("p", "muted", "历史记录加载失败"));

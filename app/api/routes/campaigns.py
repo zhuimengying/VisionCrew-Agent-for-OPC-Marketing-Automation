@@ -131,6 +131,18 @@ async def get_campaign(campaign_id: str, container: ContainerDep) -> CampaignRes
     return record
 
 
+@router.post(
+    "/{campaign_id}/rerun",
+    response_model=CampaignResponse,
+    summary="基于历史请求重新生成",
+)
+async def rerun_campaign(campaign_id: str, container: ContainerDep) -> CampaignResponse:
+    record = container.repository.get(campaign_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"未找到记录 {campaign_id}")
+    return await generate_campaign(record.request, container)
+
+
 @router.get(
     "/{campaign_id}/export",
     response_class=Response,
