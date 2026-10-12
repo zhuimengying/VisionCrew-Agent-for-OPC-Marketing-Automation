@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+import time
 from dataclasses import dataclass
 from typing import ClassVar, Generic, TypeVar, cast
 
@@ -36,6 +37,7 @@ class AgentOutcome(Generic[TOutput]):
     #: 是否因为调用失败而使用了兜底内容
     degraded: bool = False
     error: str | None = None
+    elapsed_ms: int = 0
 
 
 class BaseAgent(ABC, Generic[TOutput]):
@@ -73,6 +75,7 @@ class BaseAgent(ABC, Generic[TOutput]):
     # 统一执行流程
     # ------------------------------------------------------------------
     async def run(self, ctx: CampaignContext) -> AgentOutcome[TOutput]:
+        started = time.perf_counter()
         fallback = self.fallback(ctx)
         try:
             raw = await self._llm.complete_json(
@@ -82,7 +85,7 @@ class BaseAgent(ABC, Generic[TOutput]):
             )
         except ClientError as exc:
             # 外部依赖失败：可预期，降级 + 告警，流程继续。
-            return self._degrade(ctx, fallback, str(exc))
+            return self._degrade(ctx, fallback, str(exc), started)
         except VisionCrewError:
             # 其余本项目异常（AgentError 等）表示**接线或前置条件错误**，
             # 属于代码 bug。若也降级，就会把 bug 伪装成「外部服务故障」，
@@ -90,24 +93,34 @@ class BaseAgent(ABC, Generic[TOutput]):
             raise
         except Exception as exc:  # pragma: no cover - 兜底，防止未知错误中断整条流水线
             self._logger.exception("Agent %s 出现未预期错误", self.name)
-            return self._degrade(ctx, fallback, f"{type(exc).__name__}: {exc}")
+            return self._degrade(ctx, fallback, f"{type(exc).__name__}: {exc}", started)
 
         output = cast(
             TOutput,
             coerce_partial(self.output_model, raw, fallback, context=self.name),
         )
-        return AgentOutcome(output=output)
+        return AgentOutcome(output=output, elapsed_ms=_elapsed_ms(started))
 
     def _degrade(
         self,
         ctx: CampaignContext,
         fallback: TOutput,
         reason: str,
+        started: float,
     ) -> AgentOutcome[TOutput]:
         message = f"{self.title} 调用模型失败，已使用兜底内容：{reason}"
         ctx.warn(message)
         self._logger.warning(message)
-        return AgentOutcome(output=fallback, degraded=True, error=reason)
+        return AgentOutcome(
+            output=fallback,
+            degraded=True,
+            error=reason,
+            elapsed_ms=_elapsed_ms(started),
+        )
+
+
+def _elapsed_ms(started: float) -> int:
+    return int((time.perf_counter() - started) * 1000)
 
 
 __all__ = ["AgentOutcome", "BaseAgent", "TOutput"]

@@ -120,6 +120,7 @@ class TestRun:
         outcome = await ReviewerAgent(llm).run(_full_context())
         assert outcome.degraded is False
         assert outcome.error is None
+        assert outcome.elapsed_ms >= 0
         assert outcome.output.overall_score == 95
         assert outcome.output.strengths == ["模型给的优点"]
 

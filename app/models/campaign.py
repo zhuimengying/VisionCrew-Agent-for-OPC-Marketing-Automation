@@ -69,6 +69,7 @@ class AgentStep(BaseModel):
     #: 该 Agent 是否因为调用失败而使用了兜底数据
     degraded: bool = False
     error: str | None = None
+    elapsed_ms: int = 0
 
 
 class CampaignSummary(BaseModel):

@@ -191,6 +191,7 @@ class CampaignOrchestrator:
                 output=outcome.output.model_dump(),
                 degraded=outcome.degraded,
                 error=outcome.error,
+                elapsed_ms=outcome.elapsed_ms,
             )
         )
         return outcome.output
