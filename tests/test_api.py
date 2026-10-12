@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import httpx
 import pytest
 
@@ -40,6 +41,25 @@ class TestPlatforms:
 
 
 class TestGenerate:
+    async def test_async_generation_can_be_polled(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        response = await client.post("/api/campaigns/generate/async", json=sample_payload)
+        assert response.status_code == 202
+        task_id = response.json()["task_id"]
+
+        for _ in range(20):
+            status = await client.get(f"/api/campaigns/tasks/{task_id}")
+            assert status.status_code == 200
+            if status.json()["status"] == "completed":
+                assert status.json()["result"]["score"]["overall_score"] == 84
+                break
+            await asyncio.sleep(0.01)
+        else:
+            raise AssertionError("异步任务未在限定时间内完成")
+
     async def test_end_to_end(
         self,
         client: httpx.AsyncClient,

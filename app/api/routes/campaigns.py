@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from uuid import uuid4
 
@@ -17,6 +18,38 @@ from app.platforms.specs import normalize_platforms
 from app.pipeline.quality import check_assets
 
 router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+
+
+@router.post("/generate/async", status_code=202, summary="异步生成多平台营销方案")
+async def generate_campaign_async(
+    payload: CampaignRequest,
+    container: ContainerDep,
+) -> dict[str, str]:
+    task = container.task_store.create()
+    asyncio.create_task(
+        container.task_store.run(
+            task.id,
+            lambda: generate_campaign(payload, container),
+        )
+    )
+    return {"task_id": task.id, "status": task.status}
+
+
+@router.get("/tasks/{task_id}", summary="查询异步生成任务")
+async def get_generation_task(task_id: str, container: ContainerDep) -> dict[str, object]:
+    task = container.task_store.get(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"未找到任务 {task_id}")
+    body: dict[str, object] = {
+        "task_id": task.id,
+        "status": task.status,
+        "created_at": task.created_at,
+    }
+    if task.result is not None:
+        body["result"] = task.result
+    if task.error is not None:
+        body["error"] = task.error
+    return body
 
 
 @router.post(
