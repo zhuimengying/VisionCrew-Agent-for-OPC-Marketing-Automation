@@ -49,19 +49,22 @@ class JsonCampaignRepository:
                 except OSError:  # pragma: no cover - 清理失败不影响主流程
                     logger.warning("残留临时文件未能删除：%s", temp)
 
-    def get(self, campaign_id: str) -> CampaignResponse | None:
+    def get(self, campaign_id: str, owner_id: str | None = None) -> CampaignResponse | None:
         if not _SAFE_ID_RE.match(campaign_id or ""):
             return None
-        return self._load(self._dir / f"{campaign_id}.json")
+        record = self._load(self._dir / f"{campaign_id}.json")
+        if record is None or (owner_id is not None and record.owner_id != owner_id):
+            return None
+        return record
 
-    def list(self, limit: int = 50) -> list[CampaignSummary]:
+    def list(self, limit: int = 50, owner_id: str | None = None) -> list[CampaignSummary]:
         if not self._dir.is_dir():
             return []
 
         summaries: list[CampaignSummary] = []
         for path in self._dir.glob("*.json"):
             record = self._load(path)
-            if record is not None:
+            if record is not None and (owner_id is None or record.owner_id == owner_id):
                 summaries.append(record.to_summary())
 
         # 按创建时间倒序。原实现是 sorted(glob, reverse=True)，

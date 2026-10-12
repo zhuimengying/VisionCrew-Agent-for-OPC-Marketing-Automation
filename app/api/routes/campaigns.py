@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
-from app.api.deps import ContainerDep
+from app.api.deps import ContainerDep, OptionalCurrentUserDep
 from app.models.campaign import (
     CampaignRequest,
     CampaignResponse,
@@ -24,20 +24,21 @@ router = APIRouter(prefix="/campaigns", tags=["campaigns"])
 async def generate_campaign_async(
     payload: CampaignRequest,
     container: ContainerDep,
+    user: OptionalCurrentUserDep,
 ) -> dict[str, str]:
-    task = container.task_store.create()
+    task = container.task_store.create(user.id if user else None)
     asyncio.create_task(
         container.task_store.run(
             task.id,
-            lambda: generate_campaign(payload, container),
+            lambda: generate_campaign(payload, container, user),
         )
     )
     return {"task_id": task.id, "status": task.status}
 
 
 @router.get("/tasks/{task_id}", summary="查询异步生成任务")
-async def get_generation_task(task_id: str, container: ContainerDep) -> dict[str, object]:
-    task = container.task_store.get(task_id)
+async def get_generation_task(task_id: str, container: ContainerDep, user: OptionalCurrentUserDep) -> dict[str, object]:
+    task = container.task_store.get(task_id, user.id if user else None)
     if task is None:
         raise HTTPException(status_code=404, detail=f"未找到任务 {task_id}")
     body: dict[str, object] = {
@@ -60,6 +61,7 @@ async def get_generation_task(task_id: str, container: ContainerDep) -> dict[str
 async def generate_campaign(
     payload: CampaignRequest,
     container: ContainerDep,
+    user: OptionalCurrentUserDep,
 ) -> CampaignResponse:
     settings = container.settings
 
@@ -98,6 +100,7 @@ async def generate_campaign(
 
     record = CampaignResponse(
         id=uuid4().hex,
+        owner_id=user.id if user else None,
         created_at=datetime.now(),
         request=normalized,
         steps=result.steps,
@@ -116,15 +119,16 @@ async def generate_campaign(
 @router.get("", response_model=list[CampaignSummary], summary="历史生成记录")
 async def list_campaigns(
     container: ContainerDep,
+    user: OptionalCurrentUserDep,
     limit: int = Query(default=20, ge=1, le=200, description="返回条数上限"),
 ) -> list[CampaignSummary]:
     effective = min(limit, container.settings.history_limit)
-    return container.repository.list(limit=effective)
+    return container.repository.list(limit=effective, owner_id=user.id if user else None)
 
 
 @router.get("/{campaign_id}", response_model=CampaignResponse, summary="查看单次生成详情")
-async def get_campaign(campaign_id: str, container: ContainerDep) -> CampaignResponse:
-    record = container.repository.get(campaign_id)
+async def get_campaign(campaign_id: str, container: ContainerDep, user: OptionalCurrentUserDep) -> CampaignResponse:
+    record = container.repository.get(campaign_id, owner_id=user.id if user else None)
     if record is None:
         raise HTTPException(
             status_code=404,
@@ -138,11 +142,11 @@ async def get_campaign(campaign_id: str, container: ContainerDep) -> CampaignRes
     response_model=CampaignResponse,
     summary="基于历史请求重新生成",
 )
-async def rerun_campaign(campaign_id: str, container: ContainerDep) -> CampaignResponse:
-    record = container.repository.get(campaign_id)
+async def rerun_campaign(campaign_id: str, container: ContainerDep, user: OptionalCurrentUserDep) -> CampaignResponse:
+    record = container.repository.get(campaign_id, owner_id=user.id if user else None)
     if record is None:
         raise HTTPException(status_code=404, detail=f"未找到记录 {campaign_id}")
-    return await generate_campaign(record.request, container)
+    return await generate_campaign(record.request, container, user)
 
 
 @router.get(
@@ -150,8 +154,8 @@ async def rerun_campaign(campaign_id: str, container: ContainerDep) -> CampaignR
     response_class=Response,
     summary="导出单次生成结果为 Markdown",
 )
-async def export_campaign(campaign_id: str, container: ContainerDep) -> Response:
-    record = container.repository.get(campaign_id)
+async def export_campaign(campaign_id: str, container: ContainerDep, user: OptionalCurrentUserDep) -> Response:
+    record = container.repository.get(campaign_id, owner_id=user.id if user else None)
     if record is None:
         raise HTTPException(status_code=404, detail=f"未找到记录 {campaign_id}")
 

@@ -86,6 +86,8 @@ class CampaignResponse(BaseModel):
     """生成结果，同时也是落盘记录的结构。"""
 
     id: str
+    #: 新记录的用户归属；旧记录缺失时保持 None，不自动分配
+    owner_id: str | None = None
     created_at: datetime
     request: CampaignRequest
     steps: list[AgentStep] = Field(default_factory=list)

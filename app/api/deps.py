@@ -72,6 +72,17 @@ def get_current_user(request: Request, container: ContainerDep) -> User:
 
 CurrentUserDep = Annotated[User, Depends(get_current_user)]
 
+
+def get_optional_current_user(request: Request, container: ContainerDep) -> User | None:
+    authorization = request.headers.get("Authorization", "")
+    scheme, _, credentials = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not credentials.strip():
+        return None
+    return container.auth.resolve(credentials.strip())
+
+
+OptionalCurrentUserDep = Annotated[User | None, Depends(get_optional_current_user)]
+
 __all__ = [
     "ContainerDep",
     "OrchestratorDep",
@@ -83,4 +94,6 @@ __all__ = [
     "get_settings",
     "CurrentUserDep",
     "get_current_user",
+    "OptionalCurrentUserDep",
+    "get_optional_current_user",
 ]

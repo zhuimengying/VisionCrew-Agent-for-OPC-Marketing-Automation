@@ -24,6 +24,7 @@ class SqliteCampaignRepository:
                     """
                     CREATE TABLE IF NOT EXISTS campaigns (
                         id TEXT PRIMARY KEY,
+                        owner_id TEXT,
                         created_at TEXT NOT NULL,
                         product_name TEXT NOT NULL,
                         overall_score INTEGER,
@@ -35,6 +36,9 @@ class SqliteCampaignRepository:
                     "CREATE INDEX IF NOT EXISTS idx_campaigns_created_at "
                     "ON campaigns(created_at DESC)"
                 )
+                columns = {row[1] for row in connection.execute("PRAGMA table_info(campaigns)")}
+                if "owner_id" not in columns:
+                    connection.execute("ALTER TABLE campaigns ADD COLUMN owner_id TEXT")
         except sqlite3.Error as exc:
             raise StorageError(f"初始化 SQLite 仓储失败：{exc}") from exc
 
@@ -51,9 +55,10 @@ class SqliteCampaignRepository:
                 connection.execute(
                     """
                     INSERT INTO campaigns
-                        (id, created_at, product_name, overall_score, payload)
-                    VALUES (?, ?, ?, ?, ?)
+                        (id, owner_id, created_at, product_name, overall_score, payload)
+                    VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
+                        owner_id=excluded.owner_id,
                         created_at=excluded.created_at,
                         product_name=excluded.product_name,
                         overall_score=excluded.overall_score,
@@ -61,6 +66,7 @@ class SqliteCampaignRepository:
                     """,
                     (
                         campaign.id,
+                        campaign.owner_id,
                         campaign.created_at.isoformat(),
                         campaign.request.product_name,
                         campaign.score.overall_score,
@@ -70,24 +76,24 @@ class SqliteCampaignRepository:
         except sqlite3.Error as exc:
             raise StorageError(f"保存记录 {campaign.id} 失败：{exc}") from exc
 
-    def get(self, campaign_id: str) -> CampaignResponse | None:
+    def get(self, campaign_id: str, owner_id: str | None = None) -> CampaignResponse | None:
         if not _SAFE_ID_RE.match(campaign_id or ""):
             return None
         try:
             with self._connect() as connection:
                 row = connection.execute(
-                    "SELECT payload FROM campaigns WHERE id = ?", (campaign_id,)
+                    "SELECT payload, owner_id FROM campaigns WHERE id = ?", (campaign_id,)
                 ).fetchone()
         except sqlite3.Error as exc:
             raise StorageError(f"读取记录 {campaign_id} 失败：{exc}") from exc
-        if row is None:
+        if row is None or (owner_id is not None and row["owner_id"] != owner_id):
             return None
         try:
             return CampaignResponse.model_validate_json(row["payload"])
         except ValueError as exc:
             raise StorageError(f"记录 {campaign_id} 格式不合法：{exc}") from exc
 
-    def list(self, limit: int = 50) -> list[CampaignSummary]:
+    def list(self, limit: int = 50, owner_id: str | None = None) -> list[CampaignSummary]:
         if limit <= 0:
             return []
         try:
@@ -96,10 +102,11 @@ class SqliteCampaignRepository:
                     """
                     SELECT id, created_at, product_name, overall_score, payload
                     FROM campaigns
+                    WHERE (? IS NULL OR owner_id = ?)
                     ORDER BY created_at DESC
                     LIMIT ?
                     """,
-                    (limit,),
+                    (owner_id, owner_id, limit),
                 ).fetchall()
         except sqlite3.Error as exc:
             raise StorageError(f"读取历史记录失败：{exc}") from exc

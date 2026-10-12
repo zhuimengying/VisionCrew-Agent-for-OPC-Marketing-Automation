@@ -19,11 +19,11 @@ class CampaignRepository(Protocol):
         """写入一条记录。失败抛 StorageError。"""
         ...
 
-    def get(self, campaign_id: str) -> CampaignResponse | None:
+    def get(self, campaign_id: str, owner_id: str | None = None) -> CampaignResponse | None:
         """按 id 读取；不存在或 id 非法时返回 None。"""
         ...
 
-    def list(self, limit: int = 50) -> list[CampaignSummary]:
+    def list(self, limit: int = 50, owner_id: str | None = None) -> list[CampaignSummary]:
         """按创建时间**倒序**返回摘要列表。
 
         注意是「按时间」而不是「按文件名」——文件名是随机 UUID，
