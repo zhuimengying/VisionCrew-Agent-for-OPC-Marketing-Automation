@@ -83,6 +83,20 @@ class Settings(BaseSettings):
             raise ValueError("storage_backend 只能是 json 或 sqlite")
         return normalized
 
+    @field_validator("optimization_score_threshold")
+    @classmethod
+    def _validate_score_threshold(cls, value: int) -> int:
+        if not 0 <= value <= 100:
+            raise ValueError("optimization_score_threshold 必须在 0-100 之间")
+        return value
+
+    @field_validator("task_retention_hours")
+    @classmethod
+    def _validate_retention(cls, value: int) -> int:
+        if value < 1:
+            raise ValueError("task_retention_hours 必须大于 0")
+        return value
+
     @field_validator("log_level", mode="after")
     @classmethod
     def _upper_log_level(cls, value: str) -> str:

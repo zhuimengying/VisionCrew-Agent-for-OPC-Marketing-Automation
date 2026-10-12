@@ -92,6 +92,7 @@ async def generate_campaign(
     safety_warnings = check_assets(
         result.assets,
         forbidden_words=normalized.brand_profile.forbidden_words,
+        include_title_warnings=False,
     )
 
     record = CampaignResponse(

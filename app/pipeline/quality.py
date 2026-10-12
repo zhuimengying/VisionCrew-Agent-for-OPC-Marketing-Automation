@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.models.assets import PlatformAsset
+from app.platforms.specs import resolve_platform
 
 _EXAGGERATED_TERMS = ("全网第一", "绝对", "百分之百", "最强", "零风险", "永久")
 
@@ -11,11 +12,18 @@ def check_assets(
     assets: dict[str, PlatformAsset],
     *,
     forbidden_words: list[str] | None = None,
+    include_title_warnings: bool = True,
 ) -> list[str]:
     warnings: list[str] = []
     forbidden = [word.strip() for word in (forbidden_words or []) if word.strip()]
 
     for platform, asset in assets.items():
+        spec = resolve_platform(platform).spec
+        if include_title_warnings and asset.headline and len(asset.headline) > spec.title_max_chars:
+            warnings.append(
+                f"平台「{platform}」标题超过建议上限："
+                f"{len(asset.headline)}/{spec.title_max_chars} 字。"
+            )
         text = " ".join((asset.headline, asset.copy_text, asset.cta))
         for word in forbidden:
             if word in text:
