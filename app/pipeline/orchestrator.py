@@ -79,7 +79,10 @@ class CampaignOrchestrator:
         ctx.review = await self._run_step(self._reviewer, ctx, steps)
         ctx.optimization = await self._run_step(self._optimizer, ctx, steps)
 
+        optimization = ctx.optimization
+        ctx.optimization = None
         assets = await self._composer.compose(ctx)
+        ctx.optimization = optimization
         selected_review = ctx.review or ReviewOutput()
         iteration_history: list[dict[str, object]] = [
             {"iteration": 0, "score": selected_review.overall_score, "selected": True}
@@ -98,6 +101,11 @@ class CampaignOrchestrator:
             previous_score = previous_review.overall_score
             ctx.copy = await self._run_step(self._copywriter, ctx, steps)
             ctx.visual = await self._run_step(self._visual, ctx, steps)
+            # 将优化 Agent 的结果显式注入候选视觉方案，确保第二轮不是重复生成。
+            if ctx.optimization is not None and ctx.optimization.optimized_prompt.strip():
+                ctx.visual = ctx.visual.model_copy(
+                    update={"image_prompt": ctx.optimization.optimized_prompt.strip()}
+                )
             ctx.review = await self._run_step(self._reviewer, ctx, steps)
             candidate_assets = await self._composer.compose(ctx)
             candidate_score = ctx.review.overall_score

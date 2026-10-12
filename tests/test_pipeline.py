@@ -93,6 +93,49 @@ class TestOrchestrator:
         result = await _orchestrator().run(_request(["小红书"]))
         assert result.duration_ms >= 0
 
+    async def test_low_score_runs_one_optimized_candidate(self) -> None:
+        llm = StubLLMClient(
+            responses=[
+                {},
+                {},
+                {},
+                {"overall_score": 60, "dimensions": {}},
+                {"optimized_prompt": "optimized candidate prompt"},
+                {},
+                {},
+                {"overall_score": 82, "dimensions": {}},
+            ]
+        )
+        image = StubImageClient()
+        orchestrator = _orchestrator(llm=llm, image=image)
+
+        result = await orchestrator.run(_request(["小红书"]))
+
+        assert result.iteration_count == 1
+        assert result.selected_iteration == 1
+        assert result.review.overall_score == 82
+        assert image.requests[0].prompt != image.requests[1].prompt
+        assert image.requests[1].prompt == "optimized candidate prompt"
+
+    async def test_threshold_skip_records_initial_version(self) -> None:
+        orchestrator = CampaignOrchestrator(
+            strategy=StrategyAgent(StubLLMClient()),
+            copywriter=CopywriterAgent(StubLLMClient()),
+            visual=VisualAgent(StubLLMClient()),
+            reviewer=ReviewerAgent(StubLLMClient()),
+            optimizer=OptimizerAgent(StubLLMClient()),
+            composer=AssetComposer(StubImageClient()),
+            optimization_score_threshold=84,
+        )
+
+        result = await orchestrator.run(_request(["小红书"]))
+
+        assert result.iteration_count == 0
+        assert result.selected_iteration == 0
+        assert result.iteration_history == [
+            {"iteration": 0, "score": 84, "selected": True}
+        ]
+
 
 class TestComposer:
     async def test_sends_one_request_per_platform(self) -> None:
