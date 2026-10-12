@@ -55,6 +55,25 @@ async def generate_campaign(
         for item in resolved
         if not item.matched
     ]
+    safety_warnings: list[str] = []
+    forbidden = [
+        word.strip()
+        for word in normalized.brand_profile.forbidden_words
+        if word.strip()
+    ]
+    searchable = " ".join(
+        [
+            normalized.product_name,
+            normalized.product_info,
+            *[
+                str(step.output)
+                for step in result.steps
+            ],
+        ]
+    )
+    for word in forbidden:
+        if word in searchable:
+            safety_warnings.append(f"检测到品牌禁用词「{word}」，建议人工复核。")
 
     record = CampaignResponse(
         id=uuid4().hex,
@@ -63,7 +82,7 @@ async def generate_campaign(
         steps=result.steps,
         final_assets=result.assets,
         score=result.review,
-        warnings=unmatched + result.warnings,
+        warnings=unmatched + safety_warnings + result.warnings,
         duration_ms=result.duration_ms,
         iteration_count=result.iteration_count,
         selected_iteration=result.selected_iteration,
