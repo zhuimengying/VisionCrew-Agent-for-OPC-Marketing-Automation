@@ -19,6 +19,11 @@ const assetsEl = document.querySelector("#assets");
 const scoreEl = document.querySelector("#score");
 const warningsEl = document.querySelector("#warnings");
 const platformListEl = document.querySelector("#platform-list");
+const iterationsEl = document.querySelector("#iterations");
+const actionsEl = document.querySelector("#actions");
+const historyEl = document.querySelector("#history");
+const refreshHistoryButton = document.querySelector("#refresh-history");
+let latestResultId = null;
 
 const IMAGE_STATUS_LABEL = {
   success: "生成成功",
@@ -39,7 +44,7 @@ function jsonBlock(value) {
 }
 
 function clearResults() {
-  for (const node of [scoreEl, stepsEl, assetsEl, warningsEl]) {
+  for (const node of [scoreEl, stepsEl, assetsEl, warningsEl, iterationsEl, actionsEl]) {
     node.replaceChildren();
   }
 }
@@ -65,6 +70,35 @@ function renderScore(score) {
   card.append(el("strong", null, score?.overall_score ?? "N/A"));
   card.append(jsonBlock(score?.dimensions ?? {}));
   scoreEl.append(card);
+}
+
+function renderIterations(result) {
+  iterationsEl.replaceChildren();
+  const history = result.iteration_history ?? [];
+  if (!history.length) return;
+  const card = el("div", "iteration-card");
+  card.append(el("strong", null, `版本迭代：${result.iteration_count ?? 0} 次`));
+  const list = el("div", "iteration-list");
+  for (const item of history) {
+    list.append(el(
+      "span",
+      item.selected ? "iteration-chip iteration-chip--selected" : "iteration-chip",
+      `第 ${Number(item.iteration) + 1} 版：${item.score} 分${item.selected ? " · 已采用" : ""}`,
+    ));
+  }
+  card.append(list);
+  iterationsEl.append(card);
+}
+
+function renderActions(result) {
+  actionsEl.replaceChildren();
+  if (!result?.id) return;
+  const button = el("button", "secondary-button", "导出 Markdown");
+  button.type = "button";
+  button.addEventListener("click", () => {
+    window.open(`/api/campaigns/${encodeURIComponent(result.id)}/export`, "_blank");
+  });
+  actionsEl.append(button);
 }
 
 function renderSteps(steps) {
@@ -135,10 +169,41 @@ function renderAssets(assets) {
 }
 
 function renderResult(result) {
+  latestResultId = result.id;
   renderWarnings(result.warnings);
   renderScore(result.score);
+  renderIterations(result);
+  renderActions(result);
   renderSteps(result.steps);
   renderAssets(result.final_assets);
+}
+
+async function loadHistory() {
+  historyEl.replaceChildren();
+  try {
+    const response = await fetch("/api/campaigns?limit=8");
+    if (!response.ok) throw new Error(String(response.status));
+    const records = await response.json();
+    if (!records.length) {
+      historyEl.append(el("p", "muted", "暂无历史记录"));
+      return;
+    }
+    for (const record of records) {
+      const row = el("button", "history-row");
+      row.type = "button";
+      row.append(
+        el("strong", null, record.product_name),
+        el("span", null, `${record.overall_score ?? "N/A"} 分 · ${(record.platforms ?? []).join("、")}`),
+      );
+      row.addEventListener("click", async () => {
+        const detail = await fetch(`/api/campaigns/${encodeURIComponent(record.id)}`);
+        if (detail.ok) renderResult(await detail.json());
+      });
+      historyEl.append(row);
+    }
+  } catch {
+    historyEl.append(el("p", "muted", "历史记录加载失败"));
+  }
 }
 
 async function loadPlatforms() {
@@ -174,6 +239,12 @@ form.addEventListener("submit", async (event) => {
       .map((item) => item.trim())
       .filter(Boolean),
     goal: data.get("goal"),
+    brand_profile: {
+      name: data.get("brand_name"),
+      forbidden_words: String(data.get("forbidden_words") || "")
+        .split(",").map((item) => item.trim()).filter(Boolean),
+      default_cta: data.get("default_cta"),
+    },
   };
 
   button.disabled = true;
@@ -196,6 +267,7 @@ form.addEventListener("submit", async (event) => {
 
     const elapsed = result.duration_ms ? ` · ${result.duration_ms}ms` : "";
     statusEl.textContent = `生成完成${elapsed}`;
+    await loadHistory();
   } catch (error) {
     statusEl.textContent = "生成失败";
     const card = el("article", "card");
@@ -207,3 +279,5 @@ form.addEventListener("submit", async (event) => {
 });
 
 loadPlatforms();
+loadHistory();
+refreshHistoryButton.addEventListener("click", loadHistory);

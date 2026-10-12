@@ -136,6 +136,81 @@ button:disabled {
   margin: 20px 0;
 }
 
+.iterations {
+  margin: 0 0 20px;
+}
+
+.iteration-card {
+  display: grid;
+  gap: 10px;
+  border: 1px solid #dce8df;
+  border-radius: 8px;
+  padding: 14px 16px;
+  background: #f8fcf9;
+}
+
+.iteration-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.iteration-chip {
+  border: 1px solid #cfd8e6;
+  border-radius: 999px;
+  padding: 5px 10px;
+  color: #647084;
+  font-size: 12px;
+}
+
+.iteration-chip--selected {
+  border-color: #9ac2a7;
+  background: #eef6f1;
+  color: #276749;
+  font-weight: 700;
+}
+
+.result-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 14px;
+}
+
+.secondary-button {
+  border: 1px solid #b9c7d8;
+  background: #ffffff;
+  color: #276749;
+  padding: 8px 12px;
+}
+
+.history-section {
+  margin-top: 28px;
+  border-top: 1px solid #e6ebf2;
+  padding-top: 18px;
+}
+
+.history-list {
+  display: grid;
+  gap: 8px;
+}
+
+.history-row {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  border: 1px solid #dfe5ee;
+  background: #fbfcfe;
+  color: #19202d;
+  text-align: left;
+  padding: 10px 12px;
+}
+
+.history-row span {
+  color: #647084;
+  font-size: 12px;
+  font-weight: 400;
+}
+
 .score-card {
   display: grid;
   gap: 8px;

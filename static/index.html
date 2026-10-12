@@ -40,6 +40,18 @@
             营销目标
             <input name="goal" value="提升新品首购转化" />
           </label>
+          <label>
+            品牌名称
+            <input name="brand_name" placeholder="可选，例如：晨光实验室" />
+          </label>
+          <label>
+            品牌禁用词，用逗号分隔
+            <input name="forbidden_words" placeholder="可选，例如：最强,第一" />
+          </label>
+          <label>
+            默认行动按钮
+            <input name="default_cta" placeholder="可选，例如：领取试用" />
+          </label>
           <button type="submit">生成营销方案</button>
         </form>
 
@@ -61,8 +73,17 @@
         </div>
         <div id="warnings" class="warnings"></div>
         <div id="score" class="score-box"></div>
+        <div id="iterations" class="iterations"></div>
+        <div id="actions" class="result-actions"></div>
         <div id="steps" class="steps"></div>
         <div id="assets" class="assets"></div>
+        <section class="history-section">
+          <div class="card-header">
+            <h3>历史记录</h3>
+            <button id="refresh-history" class="secondary-button" type="button">刷新</button>
+          </div>
+          <div id="history" class="history-list"></div>
+        </section>
       </section>
     </main>
 
