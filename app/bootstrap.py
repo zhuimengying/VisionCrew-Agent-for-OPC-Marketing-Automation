@@ -90,7 +90,7 @@ def build_container(settings: Settings) -> AppContainer:
         image=image,
         orchestrator=orchestrator,
         repository=repository,
-        task_store=TaskStore(),
+        task_store=TaskStore(settings.sqlite_path, settings.task_retention_hours),
     )
 
 

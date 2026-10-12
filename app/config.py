@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     max_platforms: int = 4
     max_concurrent_images: int = 4
     history_limit: int = 100
+    task_retention_hours: int = 24
     storage_backend: str = "json"
     optimization_enabled: bool = True
     optimization_score_threshold: int = 75
