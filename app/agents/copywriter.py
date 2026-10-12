@@ -28,7 +28,7 @@ class CopywriterAgent(BaseAgent[CopyOutput]):
                 "适合日常分享与平台投放",
                 "强化信任感和行动引导",
             ],
-            cta="立即了解",
+            cta=request.brand_profile.default_cta.strip() or "立即了解",
             platform_copy={
                 name: f"{name}版本：突出场景、卖点和行动按钮。"
                 for name in request.platforms

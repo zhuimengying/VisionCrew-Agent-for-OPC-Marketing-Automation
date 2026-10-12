@@ -10,6 +10,7 @@ from app.models.agents import (
 from app.models.assets import ImageAsset, ImageRequest, ImageStatus, PlatformAsset
 from app.models.campaign import (
     AgentStep,
+    BrandProfile,
     CampaignRequest,
     CampaignResponse,
     CampaignSummary,
@@ -19,6 +20,7 @@ from app.models.parsing import Score, StrMap, StringList, coerce_partial, extrac
 
 __all__ = [
     "AgentStep",
+    "BrandProfile",
     "CampaignContext",
     "CampaignRequest",
     "CampaignResponse",

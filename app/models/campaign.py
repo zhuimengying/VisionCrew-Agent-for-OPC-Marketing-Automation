@@ -11,6 +11,19 @@ from app.models.agents import ReviewOutput
 from app.models.assets import PlatformAsset
 
 
+class BrandProfile(BaseModel):
+    """可选品牌约束；所有字段有默认值以兼容旧请求与历史记录。"""
+
+    name: str = ""
+    description: str = ""
+    colors: list[str] = Field(default_factory=list)
+    forbidden_words: list[str] = Field(default_factory=list)
+    preferred_words: list[str] = Field(default_factory=list)
+    visual_style: str = ""
+    logo_instruction: str = ""
+    default_cta: str = ""
+
+
 class CampaignRequest(BaseModel):
     product_name: str = Field(..., min_length=1, max_length=80)
     product_info: str = Field(..., min_length=5, max_length=1200)
@@ -21,6 +34,7 @@ class CampaignRequest(BaseModel):
         min_length=1,
     )
     goal: str = Field("提升转化", max_length=120)
+    brand_profile: BrandProfile = Field(default_factory=BrandProfile)
 
     @field_validator("platforms", mode="after")
     @classmethod

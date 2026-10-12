@@ -23,6 +23,7 @@ def format_request(request: CampaignRequest) -> str:
             f"品牌调性：{request.brand_tone}",
             f"投放平台：{', '.join(request.platforms)}",
             f"营销目标：{request.goal}",
+            f"品牌档案：{as_json(request.brand_profile.model_dump())}",
         ]
     )
 

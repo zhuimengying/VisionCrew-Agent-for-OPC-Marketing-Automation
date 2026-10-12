@@ -109,6 +109,25 @@ class TestGenerate:
         response = await client.post("/api/campaigns/generate", json={"product_name": "x"})
         assert response.status_code == 422
 
+    async def test_brand_profile_is_preserved(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        payload = dict(
+            sample_payload,
+            brand_profile={
+                "name": "晨光实验室",
+                "forbidden_words": ["最强"],
+                "default_cta": "领取试用",
+            },
+        )
+        response = await client.post("/api/campaigns/generate", json=payload)
+        assert response.status_code == 200
+        record = response.json()
+        assert record["request"]["brand_profile"]["name"] == "晨光实验室"
+        assert record["final_assets"]["小红书"]["cta"] == "领取试用"
+
     async def test_blank_platform_list_rejected(
         self,
         client: httpx.AsyncClient,
