@@ -13,12 +13,17 @@ def check_assets(
     *,
     forbidden_words: list[str] | None = None,
     include_title_warnings: bool = True,
+    product_name: str = "",
 ) -> list[str]:
     warnings: list[str] = []
     forbidden = [word.strip() for word in (forbidden_words or []) if word.strip()]
 
     for platform, asset in assets.items():
         spec = resolve_platform(platform).spec
+        if not asset.headline.strip() or not asset.copy_text.strip():
+            warnings.append(f"平台「{platform}」素材信息不完整，缺少标题或正文。")
+        if product_name and product_name.casefold() not in asset.visual_prompt.casefold():
+            warnings.append(f"平台「{platform}」视觉提示词未明确包含产品名称，建议检查图文一致性。")
         if include_title_warnings and asset.headline and len(asset.headline) > spec.title_max_chars:
             warnings.append(
                 f"平台「{platform}」标题超过建议上限："
