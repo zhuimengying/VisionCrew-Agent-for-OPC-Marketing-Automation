@@ -24,7 +24,68 @@ const actionsEl = document.querySelector("#actions");
 const historyEl = document.querySelector("#history");
 const refreshHistoryButton = document.querySelector("#refresh-history");
 const asyncButton = document.querySelector("#async-generate");
+const authForm = document.querySelector("#auth-form");
+const registerButton = document.querySelector("#register-button");
+const logoutButton = document.querySelector("#logout-button");
+const authStatus = document.querySelector("#auth-status");
+const authMessage = document.querySelector("#auth-message");
+const loginHint = document.querySelector("#login-hint");
+const TOKEN_KEY = "visioncrew_access_token";
+let accessToken = localStorage.getItem(TOKEN_KEY);
 let latestResultId = null;
+
+async function apiFetch(url, options = {}) {
+  const headers = new Headers(options.headers || {});
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+  const response = await fetch(url, {...options, headers});
+  if (response.status === 401 && accessToken) {
+    setSession(null);
+    authMessage.textContent = "登录已失效，请重新登录。";
+  }
+  return response;
+}
+
+function setSession(session) {
+  accessToken = session?.access_token || null;
+  if (accessToken) localStorage.setItem(TOKEN_KEY, accessToken);
+  else localStorage.removeItem(TOKEN_KEY);
+  const authenticated = Boolean(accessToken);
+  authForm.hidden = authenticated;
+  logoutButton.hidden = !authenticated;
+  form.hidden = !authenticated;
+  loginHint.hidden = authenticated;
+  refreshHistoryButton.disabled = !authenticated;
+  asyncButton.disabled = !authenticated;
+  authStatus.textContent = session?.user?.username || (authenticated ? "已登录" : "未登录");
+  if (!authenticated) {
+    historyEl.replaceChildren();
+    clearResults();
+  } else {
+    authMessage.textContent = "";
+    loadHistory();
+  }
+}
+
+async function authenticate(path) {
+  const data = new FormData(authForm);
+  authMessage.textContent = "";
+  try {
+    const response = await fetch(path, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        username: data.get("username"),
+        password: data.get("password"),
+      }),
+    });
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.detail || "认证失败");
+    setSession(body);
+    authForm.reset();
+  } catch (error) {
+    authMessage.textContent = String(error.message || error);
+  }
+}
 
 const IMAGE_STATUS_LABEL = {
   success: "生成成功",
@@ -96,8 +157,16 @@ function renderActions(result) {
   if (!result?.id) return;
   const button = el("button", "secondary-button", "导出 Markdown");
   button.type = "button";
-  button.addEventListener("click", () => {
-    window.open(`/api/campaigns/${encodeURIComponent(result.id)}/export`, "_blank");
+  button.addEventListener("click", async () => {
+    const response = await apiFetch(`/api/campaigns/${encodeURIComponent(result.id)}/export`);
+    if (!response.ok) return;
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = el("a");
+    link.href = url;
+    link.download = `${result.id}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
   });
   actionsEl.append(button);
 }
@@ -204,7 +273,7 @@ async function runAsyncGeneration() {
   statusEl.textContent = "任务排队中";
   clearResults();
   try {
-    const created = await fetch("/api/campaigns/generate/async", {
+    const created = await apiFetch("/api/campaigns/generate/async", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify(payload),
@@ -213,7 +282,7 @@ async function runAsyncGeneration() {
     const taskId = (await created.json()).task_id;
     for (let attempt = 0; attempt < 120; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 250));
-      const response = await fetch(`/api/campaigns/tasks/${encodeURIComponent(taskId)}`);
+      const response = await apiFetch(`/api/campaigns/tasks/${encodeURIComponent(taskId)}`);
       if (!response.ok) throw new Error(await response.text());
       const task = await response.json();
       statusEl.textContent = `异步任务：${task.status}`;
@@ -237,7 +306,7 @@ async function runAsyncGeneration() {
 async function loadHistory() {
   historyEl.replaceChildren();
   try {
-    const response = await fetch("/api/campaigns?limit=8");
+    const response = await apiFetch("/api/campaigns?limit=8");
     if (!response.ok) throw new Error(String(response.status));
     const records = await response.json();
     if (!records.length) {
@@ -252,7 +321,7 @@ async function loadHistory() {
         el("span", null, `${record.overall_score ?? "N/A"} 分 · ${(record.platforms ?? []).join("、")}`),
       );
       row.addEventListener("click", async () => {
-        const detail = await fetch(`/api/campaigns/${encodeURIComponent(record.id)}`);
+        const detail = await apiFetch(`/api/campaigns/${encodeURIComponent(record.id)}`);
         if (detail.ok) renderResult(await detail.json());
       });
       const rerun = el("button", "history-rerun", "重新生成");
@@ -262,7 +331,7 @@ async function loadHistory() {
         rerun.disabled = true;
         rerun.textContent = "生成中";
         try {
-          const response = await fetch(
+          const response = await apiFetch(
             `/api/campaigns/${encodeURIComponent(record.id)}/rerun`,
             {method: "POST"},
           );
@@ -285,7 +354,7 @@ async function loadHistory() {
 
 async function loadPlatforms() {
   try {
-    const response = await fetch("/api/platforms");
+    const response = await apiFetch("/api/platforms");
     if (!response.ok) throw new Error(String(response.status));
     const platforms = await response.json();
 
@@ -311,7 +380,7 @@ form.addEventListener("submit", async (event) => {
   clearResults();
 
   try {
-    const response = await fetch("/api/campaigns/generate", {
+    const response = await apiFetch("/api/campaigns/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -338,6 +407,12 @@ form.addEventListener("submit", async (event) => {
 });
 
 loadPlatforms();
-loadHistory();
+setSession(accessToken ? {access_token: accessToken} : null);
 refreshHistoryButton.addEventListener("click", loadHistory);
 asyncButton.addEventListener("click", runAsyncGeneration);
+authForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  authenticate("/api/auth/login");
+});
+registerButton.addEventListener("click", () => authenticate("/api/auth/register"));
+logoutButton.addEventListener("click", () => setSession(null));

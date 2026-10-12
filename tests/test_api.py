@@ -333,6 +333,14 @@ class TestStaticAndRouting:
         assert "generate/async" in script
         assert "任务等待超时" in script
 
+    async def test_frontend_exposes_auth_controls(self, client: httpx.AsyncClient) -> None:
+        page = (await client.get("/")).text
+        script = (await client.get("/app.js")).text
+        assert 'id="auth-form"' in page
+        assert "/api/auth/login" in script
+        assert "Authorization" in script
+        assert "localStorage" in script
+
     async def test_api_prefix_not_swallowed_by_static_mount(
         self,
         client: httpx.AsyncClient,

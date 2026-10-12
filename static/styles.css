@@ -21,6 +21,26 @@ body {
   padding: 28px;
 }
 
+.auth-panel {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  padding: 18px 24px;
+}
+
+.auth-panel form {
+  grid-template-columns: repeat(2, minmax(160px, 1fr));
+  align-items: end;
+}
+
+.auth-panel .form-actions {
+  grid-column: 1 / -1;
+}
+
+.auth-panel .error-text {
+  margin: 0;
+}
+
 .panel {
   background: #ffffff;
   border: 1px solid #dde3ee;
@@ -397,5 +417,9 @@ pre {
   .shell {
     grid-template-columns: 1fr;
     padding: 16px;
+  }
+
+  .auth-panel form {
+    grid-template-columns: 1fr;
   }
 }

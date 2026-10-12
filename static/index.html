@@ -8,6 +8,25 @@
   </head>
   <body>
     <main class="shell">
+      <section class="panel auth-panel">
+        <div class="card-header">
+          <div>
+            <p class="eyebrow">Account</p>
+            <h2>账户</h2>
+          </div>
+          <span id="auth-status" class="muted">未登录</span>
+        </div>
+        <form id="auth-form">
+          <label>用户名<input name="username" minlength="3" maxlength="100" required /></label>
+          <label>密码<input name="password" type="password" minlength="8" maxlength="256" required /></label>
+          <div class="form-actions">
+            <button type="submit">登录</button>
+            <button id="register-button" class="secondary-button" type="button">注册</button>
+          </div>
+        </form>
+        <button id="logout-button" class="secondary-button" type="button" hidden>退出登录</button>
+        <p id="auth-message" class="error-text"></p>
+      </section>
       <section class="panel input-panel">
         <div>
           <p class="eyebrow">VisionCrew-Agent</p>
@@ -15,7 +34,7 @@
           <p class="subtitle">面向 OPC 的多智能体营销内容生成与自优化系统</p>
         </div>
 
-        <form id="campaign-form">
+        <form id="campaign-form" hidden>
           <label>
             产品名称
             <input name="product_name" value="轻量便携咖啡杯" required />
@@ -58,6 +77,7 @@
           </div>
         </form>
 
+        <div id="login-hint" class="hint-box">请先登录后使用营销生成与历史记录。</div>
         <div class="hint-box">
           <p class="eyebrow">可用平台</p>
           <div id="platform-list" class="platform-list">
