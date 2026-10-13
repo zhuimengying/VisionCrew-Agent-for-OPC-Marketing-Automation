@@ -1,14 +1,13 @@
 """客户端工厂 / Provider 注册表。
 
-这是 V0.5「多 Provider 架构」的落点。要接入本地模型（例如本地 LLM 或
-ComfyUI 工作流），只需要：
+这是「多 Provider 架构」的落点。要接入新的实现，只需要：
 
-    def _build_local(settings, http) -> LLMClient:
-        return MyLocalClient(...)
+    def _build_custom(settings, http) -> LLMClient:
+        return MyClient(...)
 
-    register_llm_provider("local", _build_local)
+    register_llm_provider("custom", _build_custom)
 
-然后设 `LLM_PROVIDER=local` 即可，不必修改任何既有代码。
+然后设 `LLM_PROVIDER=custom` 即可，不必修改任何既有代码。
 
 选择逻辑集中在 `build_*` 里，业务代码只依赖 `LLMClient` / `ImageClient`
 这两个协议，不知道具体实现是谁。

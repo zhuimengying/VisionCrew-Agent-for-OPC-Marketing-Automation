@@ -159,7 +159,7 @@ return "1024x1024"     # 未知平台被静默当成方图
 |---|---|---|
 | 加一个 Agent | 新建 `agents/xxx.py` + 编排器加一行 | 其他 Agent |
 | 加平台 | `platforms/specs.py` 加一行 | 任何判断逻辑 |
-| 接本地模型 / ComfyUI | `register_llm_provider(...)` + `.env` 切 provider | Agent、流水线 |
+| 换 LLM / 图像 Provider | `register_llm_provider(...)` + `.env` 切 provider | Agent、流水线 |
 | 换存储到 SQLite | 实现 `CampaignRepository` 三个方法，改 `bootstrap.py` | API、Agent |
 | 加接口 | `api/routes/` 新文件 + `router.py` include | 既有路由 |
 | 换前端框架 | 只要保持 API 契约（见 `test_api.py`） | 后端全部 |

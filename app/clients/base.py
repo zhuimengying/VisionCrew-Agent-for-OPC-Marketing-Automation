@@ -1,8 +1,8 @@
 """外部依赖的抽象契约。
 
 用 Protocol（结构化子类型）而不是抽象基类，是为了让替换实现不需要继承：
-只要方法签名对得上，自定义的本地模型 Provider 就是合法的 LLMClient，
-不必 import 本项目的任何基类。这直接服务于 V0.5 的「多 Provider 架构」。
+只要方法签名对得上，自定义的 Provider 实现就是合法的 LLMClient，
+不必 import 本项目的任何基类。
 """
 
 from __future__ import annotations
@@ -36,7 +36,6 @@ class LLMClient(Protocol):
         """释放自身独占的资源。
 
         注意：共享的 HTTP 连接池由容器持有和关闭，这里不要关它。
-        这个钩子的存在是为了将来「持有 GPU 显存」的本地 Provider。
         """
         ...
 
