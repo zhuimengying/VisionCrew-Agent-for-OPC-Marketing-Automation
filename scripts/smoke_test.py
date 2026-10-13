@@ -13,6 +13,7 @@ import asyncio
 import shutil
 import sys
 from pathlib import Path
+from uuid import uuid4
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -43,6 +44,7 @@ def build_settings(tmp: Path) -> Settings:
         _env_file=None,
         demo_mode=True,
         data_dir=tmp / "data",
+        sqlite_path=tmp / "data" / "visioncrew.db",
         static_dir=PROJECT_ROOT / "static",
     )
 
@@ -52,6 +54,12 @@ async def run_checks(data_dir: Path) -> None:
     transport = httpx.ASGITransport(app=app)
 
     async with httpx.AsyncClient(transport=transport, base_url="http://smoke") as client:
+        auth = await client.post(
+            "/api/auth/register",
+            json={"username": f"smoke-{uuid4().hex[:8]}", "password": "password123"},
+        )
+        check("POST /api/auth/register 返回 201", auth.status_code == 201, auth.text[:200])
+        client.headers["Authorization"] = f"Bearer {auth.json()['access_token']}"
         # ---- 1. 健康检查 ----
         response = await client.get("/api/health")
         body = response.json()

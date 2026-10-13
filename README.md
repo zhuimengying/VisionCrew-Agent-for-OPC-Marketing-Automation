@@ -7,9 +7,9 @@
 
 | | |
 |---|---|
-| 版本 | v1.0.0（最终演示版） |
+| 版本 | v1.1.0（本地用户与数据隔离版） |
 | Python | 3.10+（已在 3.13.13 验证） |
-| 测试 | 125 项，全离线，不需要密钥 |
+| 测试 | 全量自动化测试，全离线，不需要密钥 |
 | 特色 | 无 API Key 也能跑通完整流程（自动降级为演示数据） |
 
 > **新成员请依次读完第一、二、三节**，之后即可开工。
@@ -29,7 +29,7 @@ pip install -r requirements-dev.txt      # 要跑测试再装这个
 uvicorn app.main:app --reload
 ```
 
-打开 <http://127.0.0.1:8000>，直接点「生成营销方案」。
+打开 <http://127.0.0.1:8000>，先注册或登录，再填写产品信息生成营销方案。
 
 **预期结果**：5 个 Agent 的输出卡片 + 3 个平台的素材卡片（带占位图）+
 综合评分 84 + 生成耗时。如果看到这些，环境就没问题。
@@ -52,12 +52,15 @@ cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
 - JSON/SQLite 存储切换
 - 异步生成任务与状态轮询
 - 品牌禁用词、绝对化表达质量提醒
+- 用户注册、登录、退出与账号切换
+- 用户个人中心与个人历史记录隔离
+- 独立营销结果页与 Markdown 导出
 
 **验证环境是否正常**（改完代码先跑这个）：
 
 ```bash
-python -m pytest -p no:cacheprovider     # 125 项测试，应全绿
-python scripts/smoke_test.py             # 端到端冒烟，不需要 pytest
+python -m pytest -p no:cacheprovider     # 全量测试，应全绿
+python scripts/smoke_test.py             # 注册、生成、历史与静态资源冒烟检查
 ```
 
 ---
