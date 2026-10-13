@@ -1,44 +1,71 @@
 /**
- * 前端渲染逻辑。
+ * 工作台页面（index.html）的逻辑。
  *
- * 与旧实现最重要的差别：**不再使用 innerHTML 拼接**。
+ * 输出展示已改由 /result.html 承载，所以本文件只负责：
+ * 填表 → 调接口 → 跳转到结果页，外加历史记录与平台清单。
  *
- * 旧代码把 Agent 的返回值直接插进模板字符串：
- *     stepsEl.innerHTML = `<pre>${asJsonBlock(step.output)}</pre>`
- * step.output / asset.copy 等内容全部来自大模型，属于不受信输入。
- * 模型一旦返回 `</pre><script>…</script>`（无论是被提示注入还是偶然），
- * 浏览器就会把它当 HTML 执行——这是典型的 XSS。
- *
- * 这里统一用 createElement + textContent 构建 DOM，从根上消除注入面。
+ * **安全性**：这里不再把模型输出插进页面（渲染已搬到 result.js），
+ * 但仍然统一用 `el()`（createElement + textContent）构造 DOM。
+ * 旧实现用 `innerHTML` 拼模板字符串，而 step.output / asset.copy 全部来自
+ * 大模型——属于不受信输入。模型一旦返回 `</pre><script>…</script>`
+ * （无论被提示注入还是偶然），浏览器就会当 HTML 执行。result.js 沿用同一约定。
  */
+
+const TOKEN_KEY = "visioncrew_access_token";
+const accessToken = localStorage.getItem(TOKEN_KEY);
 
 const form = document.querySelector("#campaign-form");
 const statusEl = document.querySelector("#status");
-const stepsEl = document.querySelector("#steps");
-const assetsEl = document.querySelector("#assets");
-const scoreEl = document.querySelector("#score");
-const warningsEl = document.querySelector("#warnings");
+// 这个容器只用于展示错误（结果展示已搬到 /result.html）
+const errorEl = document.querySelector("#error-box");
 const platformListEl = document.querySelector("#platform-list");
-const iterationsEl = document.querySelector("#iterations");
-const actionsEl = document.querySelector("#actions");
 const historyEl = document.querySelector("#history");
 const refreshHistoryButton = document.querySelector("#refresh-history");
 const asyncButton = document.querySelector("#async-generate");
 const logoutButton = document.querySelector("#logout-button");
 const accountName = document.querySelector("#account-name");
-const TOKEN_KEY = "visioncrew_access_token";
-let accessToken = localStorage.getItem(TOKEN_KEY);
-let latestResultId = null;
+
+/** 异步任务的轮询参数。
+ *
+ * 上限必须留够：真实模型下 5 次串行调用 + 出图，3 个平台实测约 18 秒，
+ * 而异步任务还有并发上限（MAX_CONCURRENT_TASKS），排队时会更久。
+ * 原来只等 30 秒，很容易误报「任务等待超时」，而后端其实还在正常跑。
+ */
+const POLL_INTERVAL_MS = 750;
+const POLL_TIMEOUT_MS = 300000;
 
 if (!accessToken) {
+  // 未登录：跳登录页并且**不启动下面的逻辑**。
+  // 原实现在 redirect 之后继续执行，于是又发出若干无令牌请求，
+  // 还会把 hidden 的表单显示出来（跳转前闪一下）。
   window.location.replace("/login.html");
+} else {
+  startWorkbench();
 }
-if (form) form.hidden = false;
-if (logoutButton) {
-  logoutButton.addEventListener("click", () => {
-    localStorage.removeItem(TOKEN_KEY);
-    window.location.replace("/login.html");
-  });
+
+/** 登录后才执行：绑事件 + 拉初始数据。 */
+function startWorkbench() {
+  if (form) form.hidden = false;
+  if (logoutButton) {
+    logoutButton.addEventListener("click", () => {
+      localStorage.removeItem(TOKEN_KEY);
+      window.location.replace("/login.html");
+    });
+  }
+  if (accountName) {
+    apiFetch("/api/auth/me")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((user) => {
+        if (user) accountName.textContent = `当前账号：${user.username}`;
+      });
+  }
+
+  if (form) form.addEventListener("submit", submitCampaign);
+  if (asyncButton) asyncButton.addEventListener("click", runAsyncGeneration);
+  if (refreshHistoryButton) refreshHistoryButton.addEventListener("click", loadHistory);
+
+  loadPlatforms();
+  loadHistory();
 }
 
 async function apiFetch(url, options = {}) {
@@ -52,17 +79,6 @@ async function apiFetch(url, options = {}) {
   return response;
 }
 
-if (accountName) {
-  apiFetch("/api/auth/me").then((response) => response.ok ? response.json() : null)
-    .then((user) => { if (user) accountName.textContent = `当前账号：${user.username}`; });
-}
-
-const IMAGE_STATUS_LABEL = {
-  success: "生成成功",
-  demo: "演示占位图",
-  failed: "生成失败",
-};
-
 /** 创建元素并把文本安全地写入（textContent 不做 HTML 解析）。 */
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -71,151 +87,28 @@ function el(tag, className, text) {
   return node;
 }
 
-function jsonBlock(value) {
-  return el("pre", null, JSON.stringify(value, null, 2));
+/** 统一的错误展示。原来三处各写一遍 `errorEl.replaceChildren(...)`。 */
+function showError(message) {
+  if (!errorEl) return;
+  const card = el("article", "card");
+  card.append(el("p", "error-text", String(message)));
+  errorEl.replaceChildren(card);
 }
 
-function clearResults() {
-  for (const node of [scoreEl, stepsEl, assetsEl, warningsEl, iterationsEl, actionsEl]) {
-    node.replaceChildren();
+function clearError() {
+  if (errorEl) errorEl.replaceChildren();
+}
+
+/** 把接口返回的错误体压成一行可读文本。 */
+async function readError(response) {
+  const text = await response.text();
+  try {
+    const body = JSON.parse(text);
+    if (body && typeof body.detail === "string") return body.detail;
+  } catch {
+    /* 不是 JSON 就原样用 */
   }
-}
-
-function renderWarnings(warnings) {
-  warningsEl.replaceChildren();
-  if (!Array.isArray(warnings) || warnings.length === 0) return;
-
-  const card = el("div", "warning-card");
-  card.append(el("strong", null, "需要注意"));
-  const list = el("ul");
-  for (const item of warnings) {
-    list.append(el("li", null, item));
-  }
-  card.append(list);
-  warningsEl.append(card);
-}
-
-function renderScore(score) {
-  scoreEl.replaceChildren();
-  const card = el("div", "score-card");
-  card.append(el("span", null, "综合评分"));
-  card.append(el("strong", null, score?.overall_score ?? "N/A"));
-  card.append(jsonBlock(score?.dimensions ?? {}));
-  scoreEl.append(card);
-}
-
-function renderIterations(result) {
-  iterationsEl.replaceChildren();
-  const history = result.iteration_history ?? [];
-  if (!history.length) return;
-  const card = el("div", "iteration-card");
-  card.append(el("strong", null, `版本迭代：${result.iteration_count ?? 0} 次`));
-  const list = el("div", "iteration-list");
-  for (const item of history) {
-    list.append(el(
-      "span",
-      item.selected ? "iteration-chip iteration-chip--selected" : "iteration-chip",
-      `第 ${Number(item.iteration) + 1} 版：${item.score} 分${item.selected ? " · 已采用" : ""}`,
-    ));
-  }
-  card.append(list);
-  iterationsEl.append(card);
-}
-
-function renderActions(result) {
-  actionsEl.replaceChildren();
-  if (!result?.id) return;
-  const button = el("button", "secondary-button", "导出 Markdown");
-  button.type = "button";
-  button.addEventListener("click", async () => {
-    const response = await apiFetch(`/api/campaigns/${encodeURIComponent(result.id)}/export`);
-    if (!response.ok) return;
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const link = el("a");
-    link.href = url;
-    link.download = `${result.id}.md`;
-    link.click();
-    URL.revokeObjectURL(url);
-  });
-  actionsEl.append(button);
-}
-
-function renderSteps(steps) {
-  stepsEl.replaceChildren();
-  for (const step of steps ?? []) {
-    const card = el("article", "card");
-    const header = el("div", "card-header");
-    header.append(el("h3", null, step.title ?? step.agent));
-    if (step.degraded) {
-      header.append(el("span", "badge badge--warn", "已降级"));
-    }
-    card.append(header);
-    card.append(el("small", "muted", `agent: ${step.agent}`));
-    card.append(jsonBlock(step.output ?? {}));
-    if (step.error) {
-      card.append(el("p", "error-text", `降级原因：${step.error}`));
-    }
-    stepsEl.append(card);
-  }
-}
-
-function renderAssetImage(asset) {
-  const image = asset.image ?? {};
-  const primary = image.image_url;
-  const fallback = image.fallback_image_url;
-
-  // 失败时优先展示 fallback 占位图，但明确标注，不伪装成成功
-  const url = primary || fallback;
-  if (!url) return null;
-
-  const img = el("img", "asset-image");
-  if (!primary && fallback) img.classList.add("asset-image--fallback");
-  img.src = url;
-  img.alt = `${asset.platform} 营销素材`;
-  img.loading = "lazy";
-  return img;
-}
-
-function renderAssets(assets) {
-  assetsEl.replaceChildren();
-  for (const [platform, asset] of Object.entries(assets ?? {})) {
-    const card = el("article", "card asset-card");
-    card.append(el("h3", null, platform));
-
-    const img = renderAssetImage(asset);
-    if (img) card.append(img);
-
-    const status = asset.image?.status ?? "unknown";
-    const label = IMAGE_STATUS_LABEL[status] ?? status;
-    const meta = [`状态：${label}`, `尺寸：${asset.size ?? "未知"}`];
-
-    // 标题长度是「内容质量提示」，不是故障，所以只在这里展示而不进 warnings，
-    // 避免把建议和真正的降级混为一谈。
-    if (asset.title_max_chars > 0 && asset.headline) {
-      const length = asset.headline.length;
-      const over = length > asset.title_max_chars;
-      meta.push(`标题 ${length}/${asset.title_max_chars} 字${over ? "（偏长）" : ""}`);
-    }
-    card.append(el("small", null, meta.join(" · ")));
-
-    if (asset.image?.error) {
-      card.append(el("p", "error-text", asset.image.error));
-    }
-
-    card.append(jsonBlock(asset));
-    assetsEl.append(card);
-  }
-}
-
-function renderResult(result) {
-  latestResultId = result.id;
-  renderWarnings(result.warnings);
-  renderScore(result.score);
-  renderIterations(result);
-  renderActions(result);
-  renderSteps(result.steps);
-  renderAssets(result.final_assets);
+  return text || `HTTP ${response.status}`;
 }
 
 function formPayload() {
@@ -224,58 +117,93 @@ function formPayload() {
     product_name: data.get("product_name"),
     product_info: data.get("product_info"),
     target_audience: data.get("target_audience"),
-    brand_tone: data.get("brand_tone"),
-    platforms: String(data.get("platforms"))
+    brand_tone: String(data.get("brand_tone") || ""),
+    platforms: String(data.get("platforms") || "")
       .split(",").map((item) => item.trim()).filter(Boolean),
-    goal: data.get("goal"),
+    goal: String(data.get("goal") || ""),
+    // 用 `|| ""` 兜底而不是直接透传：字段一旦从表单里移除，
+    // `data.get()` 会返回 null，而 null 会被后端判为 422。
     brand_profile: {
-      name: data.get("brand_name"),
+      name: String(data.get("brand_name") || ""),
       forbidden_words: String(data.get("forbidden_words") || "")
         .split(",").map((item) => item.trim()).filter(Boolean),
-      default_cta: data.get("default_cta"),
+      default_cta: String(data.get("default_cta") || ""),
     },
   };
 }
 
-async function runAsyncGeneration() {
+async function submitCampaign(event) {
+  event.preventDefault();
+  const button = form.querySelector("button");
   const payload = formPayload();
-  asyncButton.disabled = true;
+
+  if (button) button.disabled = true;
+  statusEl.textContent = "Agent 协作中";
+  clearError();
+
+  try {
+    const response = await apiFetch("/api/campaigns/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) throw new Error(await readError(response));
+
+    const result = await response.json();
+    window.location.replace(`/result.html?id=${encodeURIComponent(result.id)}`);
+  } catch (error) {
+    statusEl.textContent = "生成失败";
+    showError(error.message ?? error);
+  } finally {
+    if (button) button.disabled = false;
+  }
+}
+
+async function runAsyncGeneration() {
+  if (asyncButton) asyncButton.disabled = true;
   statusEl.textContent = "任务排队中";
-  clearResults();
+  clearError();
+
   try {
     const created = await apiFetch("/api/campaigns/generate/async", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify(payload),
+      body: JSON.stringify(formPayload()),
     });
-    if (!created.ok) throw new Error(await created.text());
+    if (!created.ok) throw new Error(await readError(created));
     const taskId = (await created.json()).task_id;
-    for (let attempt = 0; attempt < 120; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 250));
+
+    const started = Date.now();
+    while (Date.now() - started < POLL_TIMEOUT_MS) {
+      await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL_MS));
       const response = await apiFetch(`/api/campaigns/tasks/${encodeURIComponent(taskId)}`);
-      if (!response.ok) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await readError(response));
+
       const task = await response.json();
-      statusEl.textContent = `异步任务：${task.status}`;
+      const seconds = Math.round((Date.now() - started) / 1000);
+      statusEl.textContent = `异步任务：${task.status}（已等待 ${seconds} 秒）`;
+
       if (task.status === "completed") {
         window.location.replace(`/result.html?id=${encodeURIComponent(task.result.id)}`);
         return;
       }
       if (task.status === "failed") throw new Error(task.error || "异步任务失败");
     }
-    throw new Error("任务等待超时");
+    throw new Error(`等待超过 ${Math.round(POLL_TIMEOUT_MS / 1000)} 秒仍未完成，请稍后到历史记录里查看`);
   } catch (error) {
     statusEl.textContent = "异步生成失败";
-    stepsEl.replaceChildren(el("article", "card", String(error)));
+    showError(error.message ?? error);
   } finally {
-    asyncButton.disabled = false;
+    if (asyncButton) asyncButton.disabled = false;
   }
 }
 
 async function loadHistory() {
+  if (!historyEl) return;
   historyEl.replaceChildren();
   try {
     const response = await apiFetch("/api/campaigns?limit=8");
-    if (!response.ok) throw new Error(String(response.status));
+    if (!response.ok) throw new Error(await readError(response));
     const records = await response.json();
     if (!records.length) {
       historyEl.append(el("p", "muted", "暂无历史记录"));
@@ -288,10 +216,11 @@ async function loadHistory() {
         el("strong", null, record.product_name),
         el("span", null, `${record.overall_score ?? "N/A"} 分 · ${(record.platforms ?? []).join("、")}`),
       );
-      row.addEventListener("click", async () => {
-        const detail = await apiFetch(`/api/campaigns/${encodeURIComponent(record.id)}`);
-        if (detail.ok) window.location.href = `/result.html?id=${encodeURIComponent(record.id)}`;
+      // 直接跳转：结果页会自己拉详情，这里再预取一次纯属浪费一次往返
+      row.addEventListener("click", () => {
+        window.location.href = `/result.html?id=${encodeURIComponent(record.id)}`;
       });
+
       const rerun = el("button", "history-rerun", "重新生成");
       rerun.type = "button";
       rerun.addEventListener("click", async (event) => {
@@ -303,24 +232,29 @@ async function loadHistory() {
             `/api/campaigns/${encodeURIComponent(record.id)}/rerun`,
             {method: "POST"},
           );
-          if (!response.ok) throw new Error(await response.text());
+          if (!response.ok) throw new Error(await readError(response));
           const result = await response.json();
           window.location.href = `/result.html?id=${encodeURIComponent(result.id)}`;
         } catch (error) {
           statusEl.textContent = "重新生成失败";
-          stepsEl.replaceChildren(el("article", "card", String(error)));
+          showError(error.message ?? error);
+        } finally {
+          rerun.disabled = false;
+          rerun.textContent = "重新生成";
         }
       });
+
       const wrapper = el("div", "history-item");
       wrapper.append(row, rerun);
       historyEl.append(wrapper);
     }
-  } catch {
-    historyEl.append(el("p", "muted", "历史记录加载失败"));
+  } catch (error) {
+    historyEl.append(el("p", "muted", `历史记录加载失败：${error.message ?? error}`));
   }
 }
 
 async function loadPlatforms() {
+  if (!platformListEl) return;
   try {
     const response = await apiFetch("/api/platforms");
     if (!response.ok) throw new Error(String(response.status));
@@ -337,40 +271,3 @@ async function loadPlatforms() {
     platformListEl.replaceChildren(el("span", "platform-chip", "平台清单加载失败"));
   }
 }
-
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const button = form.querySelector("button");
-  const payload = formPayload();
-
-  button.disabled = true;
-  statusEl.textContent = "Agent 协作中";
-  clearResults();
-
-  try {
-    const response = await apiFetch("/api/campaigns/generate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      throw new Error(await response.text());
-    }
-
-    const result = await response.json();
-    window.location.replace(`/result.html?id=${encodeURIComponent(result.id)}`);
-  } catch (error) {
-    statusEl.textContent = "生成失败";
-    const card = el("article", "card");
-    card.append(el("pre", null, String(error)));
-    stepsEl.replaceChildren(card);
-  } finally {
-    button.disabled = false;
-  }
-});
-
-loadPlatforms();
-loadHistory();
-refreshHistoryButton.addEventListener("click", loadHistory);
-asyncButton.addEventListener("click", runAsyncGeneration);

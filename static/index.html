@@ -73,20 +73,20 @@
         </div>
       </section>
 
-      <section class="panel output-panel index-output-panel">
+      <section class="panel output-panel">
         <div class="output-header">
           <div>
-            <p class="eyebrow">Agent Workspace</p>
-            <h2>协作结果</h2>
+            <p class="eyebrow">Workspace</p>
+            <h2>状态与历史</h2>
           </div>
           <span id="status">等待输入</span>
         </div>
-        <div id="warnings" class="warnings"></div>
-        <div id="score" class="score-box"></div>
-        <div id="iterations" class="iterations"></div>
-        <div id="actions" class="result-actions"></div>
-        <div id="steps" class="steps"></div>
-        <div id="assets" class="assets"></div>
+        <!--
+          结果展示已搬到 /result.html，所以这里只留错误提示。
+          原先这个面板挂着 `index-output-panel`（CSS 里是 display:none），
+          把 #status 与错误提示一起藏掉了——生成失败时界面上毫无反应。
+        -->
+        <div id="error-box"></div>
         <section class="history-section">
           <div class="card-header">
             <h3>历史记录</h3>
