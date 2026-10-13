@@ -1,7 +1,7 @@
 const TOKEN_KEY = "visioncrew_access_token";
 const form = document.querySelector("#auth-form");
-const registerButton = document.querySelector("#register-button");
 const message = document.querySelector("#auth-message");
+const isRegisterPage = window.location.pathname.endsWith("/register.html");
 
 if (localStorage.getItem(TOKEN_KEY)) {
   window.location.replace("/");
@@ -30,6 +30,5 @@ async function authenticate(path) {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  authenticate("/api/auth/login");
+  authenticate(isRegisterPage ? "/api/auth/register" : "/api/auth/login");
 });
-registerButton.addEventListener("click", () => authenticate("/api/auth/register"));

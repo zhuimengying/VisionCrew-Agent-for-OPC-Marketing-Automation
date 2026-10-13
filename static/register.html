@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>注册 · 创视 Agent</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="auth-shell">
+      <section class="panel auth-card">
+        <p class="eyebrow">VisionCrew-Agent</p>
+        <h1>注册创视 Agent</h1>
+        <p class="subtitle">创建账户后即可保存和管理自己的营销历史</p>
+        <form id="auth-form">
+          <label>用户名<input name="username" minlength="3" maxlength="100" placeholder="至少 3 个字符" required /></label>
+          <label>密码<input name="password" type="password" minlength="8" maxlength="256" placeholder="至少 8 个字符" required /></label>
+          <div class="form-actions">
+            <button type="submit">注册并进入</button>
+            <a class="secondary-button auth-link" href="/login.html">返回登录</a>
+          </div>
+        </form>
+        <p id="auth-message" class="error-text"></p>
+      </section>
+    </main>
+    <script src="/login.js"></script>
+  </body>
+</html>

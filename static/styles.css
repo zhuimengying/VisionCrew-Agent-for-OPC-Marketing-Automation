@@ -40,6 +40,13 @@ body {
   gap: 16px;
 }
 
+.auth-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+
 .panel {
   background: #ffffff;
   border: 1px solid #dde3ee;
