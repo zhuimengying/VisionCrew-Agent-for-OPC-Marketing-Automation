@@ -287,7 +287,9 @@ class RapidOCRClient:
             raise _UnsupportedImage(f"无法识别的图片地址：{value[:80]}")
         path = self._images_dir / name
         if not path.is_file():
-            raise _UnsupportedImage(f"本地图片不存在：{name}")
+            # 文件缺失是「这次读不到」，不是「这个后端做不了」，
+            # 所以交给通用异常分支记成 failed，而不是 unavailable。
+            raise FileNotFoundError(f"本地图片不存在：{name}")
         return path.read_bytes()
 
 

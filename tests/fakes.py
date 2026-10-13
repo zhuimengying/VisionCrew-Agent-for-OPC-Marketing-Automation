@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.models.assets import ImageAsset, ImageRequest
+from app.models.vision import OCRRequest, OCRResult, TextRegion
 
 
 class StubLLMClient:
@@ -78,4 +79,72 @@ class StubImageClient:
         return None
 
 
-__all__ = ["StubImageClient", "StubLLMClient"]
+def make_region(
+    text: str,
+    *,
+    height_ratio: float = 0.05,
+    contrast: float | None = 6.0,
+    near_edge: bool = False,
+    confidence: float = 0.9,
+) -> TextRegion:
+    """构造一个文字块，默认取「一切正常」的值。
+
+    测试只关心要偏离默认值的那一两个字段，其余交给这里，
+    免得每个用例都写一长串 kwargs 把重点淹没。
+    """
+    return TextRegion(
+        text=text,
+        confidence=confidence,
+        height=height_ratio * 1000,
+        height_ratio=height_ratio,
+        contrast_ratio=contrast,
+        near_edge=near_edge,
+    )
+
+
+class StubOCRClient:
+    """文字识别替身：可编排结果，也可模拟后端不可用或直接抛错。"""
+
+    def __init__(
+        self,
+        *,
+        regions: list[TextRegion] | None = None,
+        status: str = "ok",
+        available: bool = True,
+        backend: str = "stub",
+        error: str | None = None,
+        raise_error: Exception | None = None,
+    ) -> None:
+        self._regions = list(regions or [])
+        self._status = status
+        self._available = available
+        self._backend = backend
+        self._error = error
+        self._raise = raise_error
+        self.requests: list[OCRRequest] = []
+
+    @property
+    def backend(self) -> str:
+        return self._backend
+
+    @property
+    def available(self) -> bool:
+        return self._available
+
+    async def extract(self, request: OCRRequest) -> OCRResult:
+        self.requests.append(request)
+        if self._raise is not None:
+            raise self._raise
+        return OCRResult(
+            status=self._status,  # type: ignore[arg-type]
+            backend=self._backend,
+            # 只有识别成功才带回文字块，避免替身比真实实现「更宽容」
+            regions=list(self._regions) if self._status == "ok" else [],
+            error=self._error,
+        )
+
+    async def aclose(self) -> None:
+        return None
+
+
+__all__ = ["StubImageClient", "StubLLMClient", "StubOCRClient", "make_region"]

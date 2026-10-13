@@ -131,12 +131,15 @@ class VisionReviewer:
             if isinstance(result, BaseException):
                 # OCR 客户端约定不抛异常，这里是第二层保险
                 self._logger.error("平台 %s 图文评审异常：%s", name, result)
-                platforms[name] = PlatformVisionReview(
+                failed = PlatformVisionReview(
                     platform=name,
                     ocr="failed",
                     ocr_backend=self._ocr.backend,
                     ocr_error=f"{type(result).__name__}: {result}",
                 )
+                # 顺手写回资产，免得汇总里说「失败」而卡片的 vision 却是 null
+                assets[name].vision = failed
+                platforms[name] = failed
             else:
                 platforms[name] = result
 
