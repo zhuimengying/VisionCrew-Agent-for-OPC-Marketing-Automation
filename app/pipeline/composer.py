@@ -141,6 +141,10 @@ class AssetComposer:
         这样 V0.3 的图文评审在离线演示下也有真实的图可评。
         注意 `cta` 只在这里解析一次，`PlatformAsset.cta` 直接复用它的结果——
         两边各算一次的话，图上画的字和接口返回的字段就可能对不上。
+
+        CTA 的兜底顺序是「文案 Agent 给的 → 品牌档案的默认 CTA → 通用兜底」。
+        中间那一级以前是缺的：`brand_profile.default_cta` 只随档案进了提示词，
+        模型不吐 CTA 时兜底走的却是硬编码的「立即了解」，品牌默认 CTA 从未生效。
         """
         profile = ctx.request.brand_profile
         return ImageRequest(
@@ -150,7 +154,7 @@ class AssetComposer:
             negative_prompt=visual.negative_prompt,
             headline=copy.headline,
             sub_headline=copy.sub_headline,
-            cta=copy.cta or "立即了解",
+            cta=(copy.cta or "").strip() or profile.default_cta.strip() or "立即了解",
             product_name=ctx.request.product_name,
             brand_colors=list(profile.colors),
         )

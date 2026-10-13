@@ -187,6 +187,40 @@ async def run_checks(data_dir: Path) -> None:
         else:
             skip("未安装 rapidocr，跳过真实识别断言（pip install -r requirements-ocr.txt）")
 
+        # ---- 6. 品牌一致性评分（V0.4）----
+        brand = record.get("brand", {})
+        check(
+            "响应带品牌评分块",
+            {"available", "score", "checks", "issues"} <= set(brand),
+        )
+        check(
+            "未提供品牌档案时如实报「未评」而不是满分",
+            brand.get("available") is False and brand.get("score") == 0,
+        )
+        check(
+            "三项品牌检查都在（未声明也保留条目）",
+            {item["key"] for item in brand.get("checks", [])}
+            == {"forbidden_words", "preferred_words", "brand_color"},
+        )
+
+        branded_payload = dict(
+            payload,
+            brand_profile={
+                "colors": ["#b04a1c"],
+                "preferred_words": [payload["product_name"]],
+            },
+        )
+        response = await client.post("/api/campaigns/generate", json=branded_payload)
+        check("带品牌档案仍可生成", response.status_code == 200, response.text[:150])
+        if response.status_code == 200:
+            branded = response.json()["brand"]
+            check("带品牌档案时出分", branded.get("available") is True)
+            check("品牌评分满分", branded.get("score") == 100, str(branded.get("score")))
+            scored = {item["key"]: item for item in branded["checks"] if item["available"]}
+            check("偏好词维度满分", scored.get("preferred_words", {}).get("score") == 100)
+            # 这一项是真的去读像素：演示渲染器会用声明的品牌色画 CTA 底色
+            check("品牌色维度满分（读出像素）", scored.get("brand_color", {}).get("score") == 100)
+
         campaign_id = record["id"]
 
         # ---- 6. 历史列表 ----

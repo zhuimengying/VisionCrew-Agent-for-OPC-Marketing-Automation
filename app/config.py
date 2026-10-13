@@ -80,6 +80,15 @@ class Settings(BaseSettings):
     #: 关键词命中阈值，相似度低于它的算「没上到图上」
     consistency_match_threshold: float = 0.6
 
+    # ---- 品牌一致性评分（V0.4）----
+    #: 总开关。关闭后响应里不再产出 brand 报告。
+    brand_review_enabled: bool = True
+    #: 命中品牌色的 RGB 欧氏距离阈值。太松会把接近的杂色算成品牌色，
+    #: 太紧则会漏掉抗锯齿边缘与轻微色偏。
+    brand_color_distance: int = 48
+    #: 品牌色命中面积下限（像素占比），用来压掉「偶然几个像素接近」的误判。
+    brand_color_min_ratio: float = 0.005
+
     #: 环境变量写法：CORS_ORIGINS='["https://example.com"]'
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
 
@@ -129,6 +138,13 @@ class Settings(BaseSettings):
     def _validate_font_ratio(cls, value: float) -> float:
         if not 0.0 < value < 1.0:
             raise ValueError("readability_min_font_ratio 必须在 0-1 之间")
+        return value
+
+    @field_validator("brand_color_min_ratio")
+    @classmethod
+    def _validate_color_ratio(cls, value: float) -> float:
+        if not 0.0 < value < 1.0:
+            raise ValueError("brand_color_min_ratio 必须在 0-1 之间")
         return value
 
     @field_validator("task_retention_hours")
@@ -212,6 +228,9 @@ class Settings(BaseSettings):
             "vision": {
                 "enabled": self.vision_review_enabled,
                 "ocr_backend": self.ocr_backend,
+            },
+            "brand": {
+                "enabled": self.brand_review_enabled,
             },
         }
 

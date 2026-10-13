@@ -82,6 +82,7 @@ visioncrew/
 │   │   ├── agents.py        五个 Agent 的输出契约  ← 多人协作最重要的文件
 │   │   ├── assets.py        ImageAsset / PlatformAsset
 │   │   ├── vision.py        图文评审契约（可读性 / 一致性）
+│   │   ├── brand.py         品牌一致性评分契约
 │   │   ├── campaign.py      请求、响应、摘要
 │   │   ├── context.py       Agent 之间的状态载体
 │   │   └── parsing.py       LLM 输出容错解析
@@ -97,12 +98,14 @@ visioncrew/
 │   │   ├── orchestrator.py  顺序执行 + 记录
 │   │   ├── composer.py      素材合成（并发 + 逐平台降级）
 │   │   ├── vision_review.py 图文评审（OCR + 阈值判定，不调 LLM）
+│   │   ├── brand_review.py  品牌一致性评分（规则 + 像素，不调 LLM）
 │   │   ├── background.py    受控后台执行（并发上限 + 强引用 + 异常出口）
 │   │   └── quality.py       无模型质量检查（禁用词 / 绝对化表述）
 │   ├── clients/
 │   │   ├── base.py          LLMClient / ImageClient / OCRClient 协议
 │   │   ├── llm.py           OpenAI 兼容实现 + 演示实现
 │   │   ├── image.py         图像实现 + 演示实现 + PNG 占位图渲染
+│   │   ├── image_source.py  图片读取与解码（OCR 与品牌色校验共用）
 │   │   ├── ocr.py           rapidocr 实现 + 不可用占位实现
 │   │   ├── http_retry.py    共享重试/退避
 │   │   └── factory.py       Provider 注册表（LLM / 图像 / OCR）
@@ -113,7 +116,7 @@ visioncrew/
 │       ├── sqlite_repo.py   SQLite 实现
 │       └── tasks.py         异步任务状态表
 ├── static/                  原生前端
-├── tests/                   265 项测试
+├── tests/                   324 项测试
 ├── scripts/smoke_test.py    不依赖 pytest 的端到端检查
 └── docs/
     ├── ARCHITECTURE.md      本文
@@ -178,7 +181,7 @@ return "1024x1024"     # 未知平台被静默当成方图
 会让演示界面看起来像坏了。现在字数上限作为 `title_max_chars` **随素材下发**，
 由前端展示为 `标题 17/12 字（偏长）`，`warnings` 只保留真正的降级事件。
 
-### 6. 图文评审不做成 Agent
+### 6. 确定性评审不做成 Agent（图文评审 / 品牌评分）
 
 `app/agents/reviewer.py` 的注释曾建议「新增一个 Agent 实现图片级评审」，实际
 实现刻意没那样做：`BaseAgent` 的契约是**拿 LLM 生成结构化输出**，而图文评审
@@ -187,11 +190,25 @@ Agent，白白浪费 `base.py` 的降级与容错解析机制，也会让「Agen
 这条心智失效。
 
 它因此落在 `pipeline/vision_review.py`，与 `AssetComposer` 平级——两者都是
-**确定性计算**：给定输入必然得到同一输出，可以放心写单元测试。
+**确定性计算**：给定输入必然得到同一输出，可以放心写单元测试。V0.4 的
+品牌一致性评分（`pipeline/brand_review.py`）遵循同一条规则。
 
-顺序上它必须排在 `composer` **之后**（评的是成品图），而 LLM 评审 Agent 排在
-`composer` 之前（评的是文本方案）。这也是两套评分不合并的原因：来源不同，
-合并后「分数掉了」就无法归因。
+顺序上它们必须排在 `composer` **之后**（评的是成品），而 LLM 评审 Agent 排在
+`composer` 之前（评的是文本方案）。这也解释了为什么最终响应里有**三套并列的
+评分**：
+
+| 字段 | 来源 | 评什么 |
+|---|---|---|
+| `score` | LLM 评审 Agent | 文本方案的四个维度 |
+| `vision` | OCR + 阈值 | 图里的字清不清楚、文案上没上到图上 |
+| `brand` | 规则 + 像素 | 有没有守住品牌档案的约束 |
+
+合并不了：来源不同，合并后「分数掉了」就无法归因到是模型变差、出图变差，
+还是品牌档案被违反。
+
+**评分之外还有一个共同的表达约定：没评就说没评。** `vision.ocr_available`
+和 `brand.available` 为 `false` 时表示「这次没有条件评」，而不是「评下来很差」。
+用一个 0 分去表达「没评」，会被读成完全相反的结论。
 
 ### 7. OCR 是可选依赖，缺了要如实说「没评」
 
@@ -212,6 +229,7 @@ LLM 与图像都有远程实现可退化，**OCR 没有**：本机装了 rapidoc
 | 换 LLM / 图像 Provider | `register_llm_provider(...)` + `.env` 切 provider | Agent、流水线 |
 | 换 OCR 后端 | `register_ocr_provider(...)` + `.env` 切 `OCR_BACKEND` | 评审逻辑、流水线 |
 | 调图文评审阈值 | `app/pipeline/vision_review.py` 的构造参数（由 `.env` 下发） | OCR 客户端 |
+| 调品牌评分阈值 | `app/pipeline/brand_review.py` 的构造参数（由 `.env` 下发） | OCR 客户端、评审逻辑 |
 | 换存储到 SQLite | 实现 `CampaignRepository` 三个方法，改 `bootstrap.py` | API、Agent |
 | 加接口 | `api/routes/` 新文件 + `router.py` include | 既有路由 |
 | 换前端框架 | 只要保持 API 契约（见 `test_api.py`） | 后端全部 |
@@ -283,7 +301,7 @@ class BrandAgent(BaseAgent[BrandOutput]):
 - 无健康信息 → `/api/health` 报告当前生效的 provider 与降级原因（不含密钥）
 
 **质量**
-- 无测试 → 213 项测试 + 独立冒烟脚本
+- 无测试 → 324 项测试 + 独立冒烟脚本
 - 字段名 `copy` 遮蔽 `BaseModel.copy` → 别名 `copy` + 字段名 `copy_text`（对外不变）
 
 ## 七、已知边界

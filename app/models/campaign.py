@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.models.agents import ReviewOutput
 from app.models.assets import PlatformAsset
+from app.models.brand import BrandConsistency
 from app.models.vision import VisionReview
 
 
@@ -100,6 +101,9 @@ class CampaignResponse(BaseModel):
     #: 这里是 OCR 算出来的图片级评分，两者的来源和含义都不同，
     #: 合并会让「分数掉了」无法归因。
     vision: VisionReview = Field(default_factory=VisionReview)
+    #: V0.4 的品牌一致性评分（禁用词 / 偏好词 / 品牌色）。
+    #: 同样与 `score` 并列：它由规则与像素计算得出，不是模型给的评价。
+    brand: BrandConsistency = Field(default_factory=BrandConsistency)
     #: 降级/异常等需要让使用者知道的情况
     warnings: list[str] = Field(default_factory=list)
     duration_ms: int = 0

@@ -16,7 +16,7 @@ python -m pytest -p no:cacheprovider
 python scripts/smoke_test.py
 ```
 
-预期：全部测试通过（共 213 项），冒烟脚本显示“全部通过”。
+预期：全部测试通过（共 324 项），冒烟脚本显示“全部通过”。
 
 ## 演示流程
 

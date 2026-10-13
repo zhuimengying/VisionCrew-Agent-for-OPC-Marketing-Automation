@@ -24,6 +24,7 @@ from app.config import Settings
 from app.container import AppContainer
 from app.logging_setup import get_logger
 from app.pipeline.background import BackgroundRunner
+from app.pipeline.brand_review import BrandReviewer
 from app.pipeline.composer import AssetComposer
 from app.pipeline.orchestrator import CampaignOrchestrator
 from app.pipeline.vision_review import VisionReviewer
@@ -68,6 +69,13 @@ def build_container(settings: Settings) -> AppContainer:
             min_contrast=settings.readability_min_contrast,
             match_threshold=settings.consistency_match_threshold,
             max_concurrent=settings.max_concurrent_images,
+        ),
+        brand_reviewer=BrandReviewer(
+            http=http,
+            images_dir=settings.images_dir,
+            enabled=settings.brand_review_enabled,
+            color_distance=settings.brand_color_distance,
+            color_min_ratio=settings.brand_color_min_ratio,
         ),
         optimization_enabled=settings.optimization_enabled,
         optimization_score_threshold=settings.optimization_score_threshold,
