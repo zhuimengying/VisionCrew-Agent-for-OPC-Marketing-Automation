@@ -66,6 +66,10 @@ body {
   overflow: auto;
 }
 
+.index-output-panel {
+  display: none;
+}
+
 .eyebrow {
   margin: 0 0 8px;
   color: #49745a;

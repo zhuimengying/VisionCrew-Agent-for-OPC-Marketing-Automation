@@ -243,9 +243,7 @@ async function runAsyncGeneration() {
       const task = await response.json();
       statusEl.textContent = `异步任务：${task.status}`;
       if (task.status === "completed") {
-        renderResult(task.result);
-        await loadHistory();
-        statusEl.textContent = "异步生成完成";
+        window.location.replace(`/result.html?id=${encodeURIComponent(task.result.id)}`);
         return;
       }
       if (task.status === "failed") throw new Error(task.error || "异步任务失败");
@@ -278,7 +276,7 @@ async function loadHistory() {
       );
       row.addEventListener("click", async () => {
         const detail = await apiFetch(`/api/campaigns/${encodeURIComponent(record.id)}`);
-        if (detail.ok) renderResult(await detail.json());
+        if (detail.ok) window.location.href = `/result.html?id=${encodeURIComponent(record.id)}`;
       });
       const rerun = el("button", "history-rerun", "重新生成");
       rerun.type = "button";
@@ -292,8 +290,8 @@ async function loadHistory() {
             {method: "POST"},
           );
           if (!response.ok) throw new Error(await response.text());
-          renderResult(await response.json());
-          await loadHistory();
+          const result = await response.json();
+          window.location.href = `/result.html?id=${encodeURIComponent(result.id)}`;
         } catch (error) {
           statusEl.textContent = "重新生成失败";
           stepsEl.replaceChildren(el("article", "card", String(error)));
@@ -347,11 +345,7 @@ form.addEventListener("submit", async (event) => {
     }
 
     const result = await response.json();
-    renderResult(result);
-
-    const elapsed = result.duration_ms ? ` · ${result.duration_ms}ms` : "";
-    statusEl.textContent = `生成完成${elapsed}`;
-    await loadHistory();
+    window.location.replace(`/result.html?id=${encodeURIComponent(result.id)}`);
   } catch (error) {
     statusEl.textContent = "生成失败";
     const card = el("article", "card");

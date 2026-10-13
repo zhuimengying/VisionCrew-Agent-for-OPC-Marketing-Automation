@@ -322,7 +322,7 @@ class TestStaticAndRouting:
         assert response.status_code == 200
         assert "创视 Agent" in response.text
 
-    @pytest.mark.parametrize("asset", ["/styles.css", "/app.js"])
+    @pytest.mark.parametrize("asset", ["/styles.css", "/app.js", "/result.html", "/result.js"])
     async def test_serves_assets(self, client: httpx.AsyncClient, asset: str) -> None:
         assert (await client.get(asset)).status_code == 200
 
@@ -349,6 +349,14 @@ class TestStaticAndRouting:
         assert "Authorization" in script
         assert "localStorage" in script
         assert "placeholder=" in page
+
+    async def test_frontend_uses_separate_result_page(self, client: httpx.AsyncClient) -> None:
+        page = (await client.get("/")).text
+        script = (await client.get("/app.js")).text
+        result_script = (await client.get("/result.js")).text
+        assert "index-output-panel" in page
+        assert "result.html?id=" in script
+        assert "JSON.stringify" not in result_script
 
     async def test_api_prefix_not_swallowed_by_static_mount(
         self,
