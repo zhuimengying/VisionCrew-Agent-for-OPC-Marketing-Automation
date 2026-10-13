@@ -24,67 +24,23 @@ const actionsEl = document.querySelector("#actions");
 const historyEl = document.querySelector("#history");
 const refreshHistoryButton = document.querySelector("#refresh-history");
 const asyncButton = document.querySelector("#async-generate");
-const authForm = document.querySelector("#auth-form");
-const registerButton = document.querySelector("#register-button");
-const logoutButton = document.querySelector("#logout-button");
-const authStatus = document.querySelector("#auth-status");
-const authMessage = document.querySelector("#auth-message");
-const loginHint = document.querySelector("#login-hint");
 const TOKEN_KEY = "visioncrew_access_token";
 let accessToken = localStorage.getItem(TOKEN_KEY);
 let latestResultId = null;
+
+if (!accessToken) {
+  window.location.replace("/login.html");
+}
 
 async function apiFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});
   if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   const response = await fetch(url, {...options, headers});
   if (response.status === 401 && accessToken) {
-    setSession(null);
-    authMessage.textContent = "登录已失效，请重新登录。";
+    localStorage.removeItem(TOKEN_KEY);
+    window.location.replace("/login.html");
   }
   return response;
-}
-
-function setSession(session) {
-  accessToken = session?.access_token || null;
-  if (accessToken) localStorage.setItem(TOKEN_KEY, accessToken);
-  else localStorage.removeItem(TOKEN_KEY);
-  const authenticated = Boolean(accessToken);
-  authForm.hidden = authenticated;
-  logoutButton.hidden = !authenticated;
-  form.hidden = !authenticated;
-  loginHint.hidden = authenticated;
-  refreshHistoryButton.disabled = !authenticated;
-  asyncButton.disabled = !authenticated;
-  authStatus.textContent = session?.user?.username || (authenticated ? "已登录" : "未登录");
-  if (!authenticated) {
-    historyEl.replaceChildren();
-    clearResults();
-  } else {
-    authMessage.textContent = "";
-    loadHistory();
-  }
-}
-
-async function authenticate(path) {
-  const data = new FormData(authForm);
-  authMessage.textContent = "";
-  try {
-    const response = await fetch(path, {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({
-        username: data.get("username"),
-        password: data.get("password"),
-      }),
-    });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.detail || "认证失败");
-    setSession(body);
-    authForm.reset();
-  } catch (error) {
-    authMessage.textContent = String(error.message || error);
-  }
 }
 
 const IMAGE_STATUS_LABEL = {
@@ -407,12 +363,6 @@ form.addEventListener("submit", async (event) => {
 });
 
 loadPlatforms();
-setSession(accessToken ? {access_token: accessToken} : null);
+loadHistory();
 refreshHistoryButton.addEventListener("click", loadHistory);
 asyncButton.addEventListener("click", runAsyncGeneration);
-authForm.addEventListener("submit", (event) => {
-  event.preventDefault();
-  authenticate("/api/auth/login");
-});
-registerButton.addEventListener("click", () => authenticate("/api/auth/register"));
-logoutButton.addEventListener("click", () => setSession(null));

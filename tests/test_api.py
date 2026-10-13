@@ -326,6 +326,10 @@ class TestStaticAndRouting:
     async def test_serves_assets(self, client: httpx.AsyncClient, asset: str) -> None:
         assert (await client.get(asset)).status_code == 200
 
+    async def test_serves_login_page_and_script(self, client: httpx.AsyncClient) -> None:
+        assert (await client.get("/login.html")).status_code == 200
+        assert (await client.get("/login.js")).status_code == 200
+
     async def test_frontend_exposes_async_generation_controls(self, client: httpx.AsyncClient) -> None:
         page = (await client.get("/")).text
         script = (await client.get("/app.js")).text
@@ -336,10 +340,13 @@ class TestStaticAndRouting:
     async def test_frontend_exposes_auth_controls(self, client: httpx.AsyncClient) -> None:
         page = (await client.get("/")).text
         script = (await client.get("/app.js")).text
-        assert 'id="auth-form"' in page
-        assert "/api/auth/login" in script
+        login_page = (await client.get("/login.html")).text
+        login_script = (await client.get("/login.js")).text
+        assert 'id="auth-form"' in login_page
+        assert "/api/auth/login" in login_script
         assert "Authorization" in script
         assert "localStorage" in script
+        assert "placeholder=" in page
 
     async def test_api_prefix_not_swallowed_by_static_mount(
         self,

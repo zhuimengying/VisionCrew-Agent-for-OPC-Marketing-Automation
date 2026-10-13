@@ -8,25 +8,6 @@
   </head>
   <body>
     <main class="shell">
-      <section class="panel auth-panel">
-        <div class="card-header">
-          <div>
-            <p class="eyebrow">Account</p>
-            <h2>账户</h2>
-          </div>
-          <span id="auth-status" class="muted">未登录</span>
-        </div>
-        <form id="auth-form">
-          <label>用户名<input name="username" minlength="3" maxlength="100" required /></label>
-          <label>密码<input name="password" type="password" minlength="8" maxlength="256" required /></label>
-          <div class="form-actions">
-            <button type="submit">登录</button>
-            <button id="register-button" class="secondary-button" type="button">注册</button>
-          </div>
-        </form>
-        <button id="logout-button" class="secondary-button" type="button" hidden>退出登录</button>
-        <p id="auth-message" class="error-text"></p>
-      </section>
       <section class="panel input-panel">
         <div>
           <p class="eyebrow">VisionCrew-Agent</p>
@@ -37,27 +18,27 @@
         <form id="campaign-form" hidden>
           <label>
             产品名称
-            <input name="product_name" value="轻量便携咖啡杯" required />
+            <input name="product_name" placeholder="例如：轻量便携咖啡杯" required />
           </label>
           <label>
             产品信息
-            <textarea name="product_info" rows="5" required>一款适合通勤、露营和办公室使用的保温咖啡杯，主打轻便、防漏、长效保温和高颜值。</textarea>
+            <textarea name="product_info" rows="5" placeholder="描述产品特点、使用场景和核心卖点" required></textarea>
           </label>
           <label>
             目标人群
-            <input name="target_audience" value="20-35 岁城市白领、咖啡爱好者、轻户外用户" required />
+            <input name="target_audience" placeholder="例如：20-35 岁城市白领、咖啡爱好者" required />
           </label>
           <label>
             品牌调性
-            <input name="brand_tone" value="清爽、专业、有生活方式感" />
+            <input name="brand_tone" placeholder="例如：清爽、专业、有生活方式感" />
           </label>
           <label>
             平台，用逗号分隔
-            <input name="platforms" value="小红书,抖音,电商主图" />
+            <input name="platforms" placeholder="例如：小红书,抖音,电商主图" />
           </label>
           <label>
             营销目标
-            <input name="goal" value="提升新品首购转化" />
+            <input name="goal" placeholder="例如：提升新品首购转化" />
           </label>
           <label>
             品牌名称
@@ -77,7 +58,6 @@
           </div>
         </form>
 
-        <div id="login-hint" class="hint-box">请先登录后使用营销生成与历史记录。</div>
         <div class="hint-box">
           <p class="eyebrow">可用平台</p>
           <div id="platform-list" class="platform-list">

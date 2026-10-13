@@ -21,24 +21,23 @@ body {
   padding: 28px;
 }
 
-.auth-panel {
-  grid-column: 1 / -1;
+.auth-shell {
   display: grid;
-  gap: 12px;
-  padding: 18px 24px;
+  place-items: center;
+  min-height: 100vh;
+  padding: 24px;
 }
 
-.auth-panel form {
-  grid-template-columns: repeat(2, minmax(160px, 1fr));
-  align-items: end;
+.auth-card {
+  width: min(100%, 460px);
+  display: grid;
+  gap: 16px;
+  padding: 32px;
 }
 
-.auth-panel .form-actions {
-  grid-column: 1 / -1;
-}
-
-.auth-panel .error-text {
-  margin: 0;
+.auth-card form {
+  display: grid;
+  gap: 16px;
 }
 
 .panel {
@@ -419,7 +418,11 @@ pre {
     padding: 16px;
   }
 
-  .auth-panel form {
+  .auth-card {
+    padding: 24px;
+  }
+
+  .auth-card form {
     grid-template-columns: 1fr;
   }
 }
