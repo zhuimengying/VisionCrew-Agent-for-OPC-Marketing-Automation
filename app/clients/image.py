@@ -127,10 +127,19 @@ def _load_font(size_px: int) -> ImageFont.ImageFont:
     return ImageFont.load_default()
 
 
-def _font_height(font: ImageFont.ImageFont, scale: int, ratio: float) -> int:
-    """取字体的行高。内置位图字体没有 .size，用比例值兜底。"""
+def _font_size(font: ImageFont.ImageFont, fallback: int) -> int:
+    """取字号。Pillow 内置位图字体没有 `.size`，用调用方给的估计值兜底。"""
     size = getattr(font, "size", None)
-    return int(size * ratio) if isinstance(size, int) else int(scale * ratio)
+    return size if isinstance(size, int) and size > 0 else max(1, fallback)
+
+
+def _advance(font: ImageFont.ImageFont, fallback: int, spacing: float = 1.3) -> int:
+    """一行文字推进的纵向高度 = 字号 × 行距。
+
+    注意是乘**字号**而不是乘画面尺寸：早先把比例误乘到了画面上，
+    得到一个 6px 的行距，多行标题会叠在一起。
+    """
+    return int(_font_size(font, fallback) * spacing)
 
 
 def _wrap_text(
@@ -214,40 +223,74 @@ def render_placeholder_png(
 
     margin = max(10, int(scale * 0.06))
     available = max(40, width - margin * 2)
-    cursor = margin
 
-    # 顶部品牌行：产品名。图文一致性会核对它是否真的出现在图上。
-    if product_name.strip():
-        brand_font = _load_font(max(12, int(scale * 0.030)))
-        draw.text((margin, cursor), product_name.strip(), font=brand_font, fill=palette["muted"])
-        cursor += _font_height(brand_font, scale, 0.052)
+    # 字号一律按 min(宽,高) 缩放，保证横竖版观感一致。
+    # 最小值都取得比 2% 的「可读性下限」略高——演示图本来就该是一张合格的营销图，
+    # 不该被自家的可读性检查判为不合格。
+    brand_size = max(12, int(scale * 0.036))
+    title_size = max(18, int(scale * 0.072))
+    sub_size = max(12, int(scale * 0.038))
+    cta_size = max(12, int(scale * 0.040))
+    tag_size = max(11, int(scale * 0.034))
 
-    # 主标题
-    title_text = headline.strip() or product_name.strip() or platform
-    title_font = _load_font(max(18, int(scale * 0.072)))
-    for line in _wrap_text(draw, title_text, title_font, available, max_lines=3):
-        draw.text((margin, cursor), line, font=title_font, fill=palette["title"])
-        cursor += _font_height(title_font, scale, 0.092)
+    # 先折行、再算总高度，最后整体垂直居中。
+    # 内容全挤在顶部时，1024x1536 的竖版图下面会空掉七成，像没画完。
+    brand_text = product_name.strip()
+    brand_font = _load_font(brand_size)
+    title_font = _load_font(title_size)
+    sub_font = _load_font(sub_size)
+    cta_font = _load_font(cta_size)
 
-    # 副标题
-    if sub_headline.strip():
-        cursor += int(scale * 0.018)
-        sub_font = _load_font(max(12, int(scale * 0.038)))
-        for line in _wrap_text(draw, sub_headline, sub_font, available, max_lines=2):
-            draw.text((margin, cursor), line, font=sub_font, fill=palette["body"])
-            cursor += _font_height(sub_font, scale, 0.050)
+    title_text = headline.strip() or brand_text or platform
+    title_lines = _wrap_text(draw, title_text, title_font, available, max_lines=3)
+    sub_lines = (
+        _wrap_text(draw, sub_headline, sub_font, available, max_lines=2)
+        if sub_headline.strip()
+        else []
+    )
 
-    # CTA 按钮：文字色按底色亮度选，保证对比度足够被识别
     cta_text = (cta.strip() or "立即了解")[:16]
-    cta_font = _load_font(max(12, int(scale * 0.040)))
     pad_x, pad_y = int(scale * 0.030), int(scale * 0.016)
     text_width = draw.textlength(cta_text, font=cta_font)
-    text_height = _font_height(cta_font, scale, 0.046)
-    cta_top = min(cursor + int(scale * 0.02), height - margin - text_height - pad_y * 2)
+    text_height = _font_size(cta_font, cta_size)
+    button_height = text_height + pad_y * 2
+
+    brand_advance = _advance(brand_font, brand_size, 1.45) if brand_text else 0
+    title_advance = _advance(title_font, title_size, 1.28)
+    sub_advance = _advance(sub_font, sub_size, 1.32)
+    gap_before_sub = int(scale * 0.018)
+    gap_before_cta = int(scale * 0.032)
+
+    content_height = brand_advance + title_advance * len(title_lines) + gap_before_cta + button_height
+    if sub_lines:
+        content_height += gap_before_sub + sub_advance * len(sub_lines)
+
+    cursor = max(margin, (height - content_height) // 2)
+
+    # 品牌行：产品名。图文一致性会核对它是否真的出现在图上。
+    if brand_text:
+        draw.text((margin, cursor), brand_text, font=brand_font, fill=palette["muted"])
+        cursor += brand_advance
+
+    # 主标题
+    for line in title_lines:
+        draw.text((margin, cursor), line, font=title_font, fill=palette["title"])
+        cursor += title_advance
+
+    # 副标题
+    if sub_lines:
+        cursor += gap_before_sub
+        for line in sub_lines:
+            draw.text((margin, cursor), line, font=sub_font, fill=palette["body"])
+            cursor += sub_advance
+
+    # CTA 按钮：文字色按底色亮度选，保证对比度足够被识别
+    cursor += gap_before_cta
+    cta_top = min(cursor, height - margin - button_height)
     accent = palette["accent"]
     brightness = (accent[0] * 299 + accent[1] * 587 + accent[2] * 114) / 1000
     draw.rounded_rectangle(
-        (margin, cta_top, margin + text_width + pad_x * 2, cta_top + text_height + pad_y * 2),
+        (margin, cta_top, margin + text_width + pad_x * 2, cta_top + button_height),
         radius=max(4, int(scale * 0.014)),
         fill=accent,
     )
@@ -259,12 +302,12 @@ def render_placeholder_png(
     )
 
     # 右下角平台标签：让不同平台的图可区分
-    tag_font = _load_font(max(10, int(scale * 0.026)))
     tag = str(platform).strip()
     if tag:
+        tag_font = _load_font(tag_size)
         tag_width = draw.textlength(tag, font=tag_font)
         draw.text(
-            (max(margin, width - margin - tag_width), max(margin, height - margin - _font_height(tag_font, scale, 0.032))),
+            (max(margin, int(width - margin - tag_width)), height - margin - _font_size(tag_font, tag_size)),
             tag,
             font=tag_font,
             fill=palette["muted"],

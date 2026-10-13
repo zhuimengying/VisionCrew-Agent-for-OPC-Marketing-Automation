@@ -109,11 +109,25 @@ def _box_bounds(box: Any) -> tuple[float, float, float, float] | None:
     return float(xs.min()), float(ys.min()), float(xs.max()), float(ys.max())
 
 
+def _as_list(value: Any) -> list[Any]:
+    """把 rapidocr 的返回值转成 list。
+
+    不能写成 `value or []`：`.boxes` / `.scores` 是 numpy 数组，
+    对多元素数组做真值判断会抛 "truth value of an array is ambiguous"。
+    """
+    if value is None:
+        return []
+    try:
+        return list(value)
+    except TypeError:
+        return []
+
+
 def _to_regions(result: Any, image: np.ndarray) -> list[TextRegion]:
     """把 rapidocr 的输出转成与后端无关的 `TextRegion` 列表。"""
-    texts = [str(item) for item in (getattr(result, "txts", None) or [])]
-    boxes = list(getattr(result, "boxes", None) or [])
-    scores = list(getattr(result, "scores", None) or [])
+    texts = [str(item) for item in _as_list(getattr(result, "txts", None))]
+    boxes = _as_list(getattr(result, "boxes", None))
+    scores = _as_list(getattr(result, "scores", None))
 
     height, width = image.shape[0], image.shape[1]
     edge_x = width * _EDGE_MARGIN_RATIO

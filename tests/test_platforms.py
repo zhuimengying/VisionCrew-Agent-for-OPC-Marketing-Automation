@@ -101,22 +101,67 @@ class TestParseSize:
         assert parse_size(raw) == expected
 
 
-class TestPlaceholderSvg:
-    def test_viewbox_matches_requested_size(self) -> None:
-        """回归：原实现固定 viewBox=1024x1024，竖版图被拉伸变形。"""
-        from urllib.parse import unquote
+class TestPlaceholderPng:
+    """演示图的回归测试。
 
-        from app.clients.image import render_placeholder_svg
+    这里从 SVG 换成了 PNG：V0.3 的图文评审靠 OCR 从图里认字，
+    而 OCR 只能读位图。图上没有字，可读性与一致性就永远无从计算。
+    """
 
-        svg = unquote(render_placeholder_svg("小红书", "1024x1536"))
-        assert 'viewBox="0 0 1024 1536"' in svg
+    def test_is_base64_png_data_uri(self) -> None:
+        from app.clients.image import render_placeholder_png
 
-    def test_platform_name_is_xml_escaped(self) -> None:
-        """平台名来自用户输入，必须转义后才能拼进 SVG。"""
-        from urllib.parse import unquote
+        url = render_placeholder_png("小红书", "1024x1536")
+        assert url.startswith("data:image/png;base64,")
 
-        from app.clients.image import render_placeholder_svg
+    def test_pixel_size_matches_request(self) -> None:
+        """回归：原来固定 viewBox=1024x1024，竖版图被拉伸变形。"""
+        from app.clients.image import render_placeholder_png
+        from tests.image_utils import decode_png
 
-        svg = unquote(render_placeholder_svg("<script>", "1024x1024"))
-        assert "<script>" not in svg
-        assert "&lt;script&gt;" in svg
+        image = decode_png(render_placeholder_png("小红书", "1024x1536"))
+        assert image.size == (1024, 1536)
+
+    def test_marketing_copy_is_actually_drawn(self) -> None:
+        """文案必须真的画进图里，否则图文一致性评审没有东西可评。
+
+        分两步判：换标题必须换出不同的像素；且画面里确实存在深色文字像素
+        （一张只有背景色的图最暗值会很高）。
+        """
+        from app.clients.image import render_placeholder_png
+        from tests.image_utils import darkest_pixel, decode_png
+
+        first = render_placeholder_png("小红书", "1024x1024", headline="限时五折")
+        second = render_placeholder_png("小红书", "1024x1024", headline="完全不同的另一句话")
+        assert first != second
+        assert darkest_pixel(decode_png(first)) < 120
+
+    def test_hostile_platform_name_does_not_crash(self) -> None:
+        """平台名来自用户输入。
+
+        改用 Pillow 绘制后不再有 SVG 那种标记注入问题（文字不会被当标签解析），
+        但仍必须保证任何输入都不会让渲染炸掉。
+        """
+        from app.clients.image import render_placeholder_png
+        from tests.image_utils import decode_png
+
+        url = render_placeholder_png("<script>alert(1)</script>", "1024x1024")
+        assert url.startswith("data:image/png;base64,")
+        assert decode_png(url).size == (1024, 1024)
+
+    def test_brand_color_is_used_for_cta(self) -> None:
+        """品牌色应影响成图，否则 brand_profile.colors 形同虚设。"""
+        from app.clients.image import render_placeholder_png
+
+        default_url = render_placeholder_png("小红书", "1024x1024", cta="立即购买")
+        branded_url = render_placeholder_png(
+            "小红书", "1024x1024", cta="立即购买", brand_colors=["#1a73e8"]
+        )
+        assert default_url != branded_url
+
+    def test_invalid_brand_color_is_ignored(self) -> None:
+        """品牌色写错不该让整次生成失败。"""
+        from app.clients.image import render_placeholder_png
+
+        url = render_placeholder_png("小红书", "1024x1024", brand_colors=["不是颜色", "#12345"])
+        assert url.startswith("data:image/png;base64,")

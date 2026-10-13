@@ -10,6 +10,13 @@ from uuid import uuid4
 EXPECTED_AGENT_ORDER = ["strategy", "copywriter", "visual", "reviewer", "optimizer"]
 
 
+def _rapidocr_installed() -> bool:
+    """rapidocr 是可选依赖，测试必须在装与不装两种环境下都通过。"""
+    import importlib.util
+
+    return importlib.util.find_spec("rapidocr") is not None
+
+
 class TestHealth:
     async def test_reports_status_and_capabilities(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/api/health")
@@ -22,6 +29,7 @@ class TestHealth:
         assert body["image"]["enabled"] is False
         assert body["storage"]["backend"] == "json"
         assert body["tasks"]["async_enabled"] is True
+        assert body["vision"]["enabled"] is True
 
     async def test_does_not_leak_secrets(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/api/health")
@@ -102,13 +110,15 @@ class TestGenerate:
         assert response.status_code == 202
         task_id = response.json()["task_id"]
 
-        for _ in range(20):
+        # 等待窗口放宽到 10 秒：加了 OCR 图文评审后，单次生成会多花约 1 秒
+        # （首次还要装载 ONNX 模型），原来 20×0.01s 的窗口不够用。
+        for _ in range(200):
             status = await client.get(f"/api/campaigns/tasks/{task_id}")
             assert status.status_code == 200
             if status.json()["status"] == "completed":
                 assert status.json()["result"]["score"]["overall_score"] == 84
                 break
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
         else:
             raise AssertionError("异步任务未在限定时间内完成")
 
@@ -137,7 +147,66 @@ class TestGenerate:
 
         assert {"headline", "copy", "cta", "size", "image"} <= set(asset)
         assert asset["image"]["status"] == "demo"
-        assert asset["image"]["image_url"].startswith("data:image/svg+xml")
+        # V0.3 起演示图由 SVG 换成 PNG：OCR 读不了 SVG，图文评审需要位图
+        assert asset["image"]["image_url"].startswith("data:image/png")
+
+    async def test_vision_review_is_reported(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """V0.3：图文评审结果要出现在响应里，且每个平台都有报告。
+
+        只校验结构，不假设 OCR 装没装——这样没装 rapidocr 的环境也能跑。
+        """
+        response = await client.post("/api/campaigns/generate", json=sample_payload)
+        record = response.json()
+
+        vision = record["vision"]
+        assert {
+            "platforms",
+            "overall_score",
+            "readability_score",
+            "consistency_score",
+            "ocr_available",
+            "ocr_backend",
+        } <= set(vision)
+        assert set(vision["platforms"]) == set(record["final_assets"])
+
+        for name, asset in record["final_assets"].items():
+            report = asset["vision"]
+            assert report is not None, f"{name} 缺少图文评审报告"
+            assert report["platform"] == name
+            assert report["ocr"] in {"ok", "unavailable", "failed"}
+
+    async def test_vision_review_reads_the_demo_image(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """装了 OCR 后端时，演示图里的文案应被真的认出来。
+
+        这是「功能确实落地」与「只是返回了空壳」之间的分界线。
+        """
+        if not _rapidocr_installed():
+            pytest.skip("未安装 rapidocr，跳过真实识别断言")
+
+        response = await client.post("/api/campaigns/generate", json=sample_payload)
+        record = response.json()
+        vision = record["vision"]
+
+        assert vision["ocr_available"] is True
+        assert vision["ocr_backend"] == "rapidocr"
+        assert vision["overall_score"] > 0
+
+        for name, asset in record["final_assets"].items():
+            report = asset["vision"]
+            assert report["ocr"] == "ok", f"{name} 识别失败：{report['ocr_error']}"
+            assert report["texts"], f"{name} 没有识别到任何文字"
+            assert report["readability"]["available"] is True
+            # 演示图是一张合格的营销图，不该被自家的检查判为不合格
+            assert report["readability"]["issues"] == []
+            assert report["consistency"]["missing"] == []
 
     async def test_unknown_platform_gets_warning_not_error(
         self,
