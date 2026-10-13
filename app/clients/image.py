@@ -72,10 +72,11 @@ _FONT_FILES = (
 _HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
 
 
-def _parse_hex_color(value: object) -> tuple[int, int, int] | None:
+def parse_hex_color(value: object) -> tuple[int, int, int] | None:
     """解析 `#rrggbb`；不合法返回 None 而不是抛异常。
 
     品牌色来自用户输入，写错一个字符不该让整次生成失败。
+    （公开而非私有：品牌一致性评分也要用它解析档案里的品牌色。）
     """
     matched = _HEX_RE.match(str(value).strip())
     if not matched:
@@ -213,7 +214,7 @@ def render_placeholder_png_bytes(
     scale = min(width, height)
     palette = dict(_DEFAULT_PALETTE)
     for raw in brand_colors or []:
-        parsed = _parse_hex_color(raw)
+        parsed = parse_hex_color(raw)
         if parsed is not None:
             palette["accent"] = parsed
             break
@@ -564,6 +565,7 @@ class OpenAICompatibleImageClient:
 __all__ = [
     "DemoImageClient",
     "OpenAICompatibleImageClient",
+    "parse_hex_color",
     "parse_size",
     "persist_placeholder",
     "render_placeholder_png",

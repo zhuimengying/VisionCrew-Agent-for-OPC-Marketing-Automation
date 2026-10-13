@@ -211,6 +211,112 @@ class TestGenerate:
             assert report["readability"]["issues"] == []
             assert report["consistency"]["missing"] == []
 
+    async def test_brand_review_without_profile_is_not_scored(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """V0.4：没提供品牌档案时是「未评」，不是满分。
+
+        `sample_payload` 没有 brand_profile，所以这里什么都没有可核对的。
+        给 100 分会被读成「品牌一致性很好」，那是错误信息。
+        """
+        response = await client.post("/api/campaigns/generate", json=sample_payload)
+        brand = response.json()["brand"]
+
+        assert {"available", "score", "checks", "issues"} <= set(brand)
+        assert brand["available"] is False
+        assert brand["score"] == 0
+        # 三项都如实标为「未声明」，而不是悄悄消失
+        assert {item["key"] for item in brand["checks"]} == {
+            "forbidden_words",
+            "preferred_words",
+            "brand_color",
+        }
+        assert all(item["available"] is False for item in brand["checks"])
+
+    async def test_brand_review_scores_when_profile_is_given(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """给了品牌档案就该出分。
+
+        用产品名当偏好词：它一定出现在演示文案的标题里，所以这一项可预期
+        拿满分；品牌色用演示渲染器的默认 CTA 底色，图里确实有。
+        """
+        payload = dict(
+            sample_payload,
+            brand_profile={
+                "colors": ["#b04a1c"],
+                "preferred_words": [sample_payload["product_name"]],
+            },
+        )
+
+        response = await client.post("/api/campaigns/generate", json=payload)
+        assert response.status_code == 200, response.text
+        brand = response.json()["brand"]
+
+        assert brand["available"] is True
+        assert brand["score"] == 100
+
+        scored = {item["key"]: item for item in brand["checks"] if item["available"]}
+        assert set(scored) == {"preferred_words", "brand_color"}
+        assert scored["preferred_words"]["score"] == 100
+        assert scored["brand_color"]["score"] == 100
+
+    async def test_brand_issue_surfaces_as_warning(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """品牌问题要借既有的 warnings 透出去，不必等前端改版。
+
+        这里用一个演示文案里**不会出现**的偏好词来触发，因为禁用词那条
+        已经由 quality.py 负责提醒（见下一条用例）。
+        """
+        payload = dict(
+            sample_payload,
+            brand_profile={"preferred_words": ["匠心工艺"]},
+        )
+
+        response = await client.post("/api/campaigns/generate", json=payload)
+        record = response.json()
+
+        assert record["brand"]["score"] < 100
+        assert any("品牌一致性" in item for item in record["warnings"])
+
+    async def test_forbidden_word_is_not_warned_about_twice(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """同一个禁用词只该出现一条警告。
+
+        提醒归 `quality.py`，评分归 `brand_review`。两边都往 warnings 里塞，
+        使用者就会看到两条措辞不同、说的是同一件事的警告。
+        """
+        payload = dict(
+            sample_payload,
+            brand_profile={"forbidden_words": [sample_payload["product_name"]]},
+        )
+
+        response = await client.post("/api/campaigns/generate", json=payload)
+        record = response.json()
+
+        # 分数照扣（结构化报告里仍然列出来）
+        assert record["brand"]["score"] < 100
+        forbidden_check = next(
+            item for item in record["brand"]["checks"] if item["key"] == "forbidden_words"
+        )
+        assert forbidden_check["issues"]
+
+        # 但 warnings 里不该由品牌评审再报一次
+        brand_warnings = [item for item in record["warnings"] if item.startswith("品牌一致性：")]
+        assert not any("禁用词" in item for item in brand_warnings)
+        # 而 quality.py 的提醒仍然在
+        assert any("禁用词" in item for item in record["warnings"])
+
     async def test_unknown_platform_gets_warning_not_error(
         self,
         client: httpx.AsyncClient,

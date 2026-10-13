@@ -22,9 +22,11 @@ from app.agents.visual import VisualAgent
 from app.logging_setup import get_logger
 from app.models.agents import ReviewOutput
 from app.models.assets import PlatformAsset
+from app.models.brand import BrandConsistency
 from app.models.campaign import AgentStep, CampaignRequest
 from app.models.context import CampaignContext
 from app.models.vision import VisionReview
+from app.pipeline.brand_review import BrandReviewer
 from app.pipeline.composer import AssetComposer
 from app.pipeline.vision_review import VisionReviewer
 
@@ -38,6 +40,8 @@ class CampaignResult:
     review: ReviewOutput = field(default_factory=ReviewOutput)
     #: V0.3 的图文评审结果（可读性 + 一致性）。未启用时是空报告。
     vision: VisionReview = field(default_factory=VisionReview)
+    #: V0.4 的品牌一致性评分（禁用词 / 偏好词 / 品牌色）。未启用时是空报告。
+    brand: BrandConsistency = field(default_factory=BrandConsistency)
     warnings: list[str] = field(default_factory=list)
     duration_ms: int = 0
     iteration_count: int = 0
@@ -56,6 +60,7 @@ class CampaignOrchestrator:
         optimizer: OptimizerAgent,
         composer: AssetComposer,
         vision_reviewer: VisionReviewer | None = None,
+        brand_reviewer: BrandReviewer | None = None,
         optimization_enabled: bool = True,
         optimization_score_threshold: int = 75,
         optimization_max_iterations: int = 1,
@@ -68,6 +73,7 @@ class CampaignOrchestrator:
         self._composer = composer
         # 可选依赖：不传就完全跳过图文评审，老测试与老用法不受影响
         self._vision_reviewer = vision_reviewer
+        self._brand_reviewer = brand_reviewer
         self._optimization_enabled = optimization_enabled
         self._optimization_score_threshold = optimization_score_threshold
         self._optimization_max_iterations = max(0, optimization_max_iterations)
@@ -152,6 +158,12 @@ class CampaignOrchestrator:
         if self._vision_reviewer is not None:
             vision = await self._vision_reviewer.review(ctx, assets)
 
+        # 品牌一致性评分同样放在最后，评的也是最终选定的这一版产出。
+        # 它读文案（禁用词/偏好词）与像素（品牌色），不调模型。
+        brand = BrandConsistency()
+        if self._brand_reviewer is not None:
+            brand = await self._brand_reviewer.review(ctx, assets)
+
         duration_ms = int((time.perf_counter() - started) * 1000)
         self._logger.info(
             "活动生成完成：%s，平台 %d 个，耗时 %dms，降级提示 %d 条",
@@ -166,6 +178,7 @@ class CampaignOrchestrator:
             assets=assets,
             review=selected_review,
             vision=vision,
+            brand=brand,
             warnings=list(ctx.warnings),
             duration_ms=duration_ms,
             iteration_count=iteration_count,

@@ -9,7 +9,7 @@
 |---|---|
 | 版本 | v1.0.0（最终演示版） |
 | Python | 3.10+（已在 3.13.13 验证） |
-| 测试 | 213 项，全离线，不需要密钥 |
+| 测试 | 324 项，全离线，不需要密钥 |
 | 特色 | 无 API Key 也能跑通完整流程（自动降级为演示数据） |
 
 > **新成员请依次读完第一、二、三节**，之后即可开工。
@@ -55,11 +55,13 @@ cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
 - 图文评审：OCR 检查图中文字可读性（字号、对比度、裁切风险）+ 图文一致性
   （产品名/标题/CTA 是否真的上了图）。OCR 后端是**可选依赖**，见
   [`requirements-ocr.txt`](requirements-ocr.txt)；不装也不影响流程跑通。
+- 品牌一致性评分：禁用词遵守、偏好词使用、**品牌色落实**（去像素里查，
+  不信提示词）。只在品牌档案声明过的维度上评分，没声明的如实报「未评」。
 
 **验证环境是否正常**（改完代码先跑这个）：
 
 ```bash
-python -m pytest -p no:cacheprovider     # 213 项测试，应全绿
+python -m pytest -p no:cacheprovider     # 324 项测试，应全绿
 python scripts/smoke_test.py             # 端到端冒烟，不需要 pytest
 ```
 
@@ -244,8 +246,8 @@ visioncrew/
 │   ├── api/             HTTP 接口：deps / middleware / routes
 │   ├── models/          数据契约 + LLM 输出容错解析  ← 共享契约区
 │   ├── agents/          base + prompts + 五个独立 Agent
-│   ├── pipeline/        orchestrator + composer + vision_review + background
-│   ├── clients/         LLM / 图像 / OCR 调用（协议 + 实现 + 重试 + Provider 注册表）
+│   ├── pipeline/        orchestrator + composer + vision_review + brand_review + background
+│   ├── clients/         LLM / 图像 / OCR 调用 + 图片读取（协议 + 实现 + 重试 + Provider 注册表）
 │   ├── platforms/       平台规格注册表
 │   └── storage/         仓储协议 + JSON/SQLite 实现 + 异步任务状态表
 ├── static/              原生前端（无构建步骤）
@@ -366,8 +368,12 @@ register_llm_provider("local", _build_local)
 | `READABILITY_MIN_FONT_RATIO` | `0.02` | 最小字号占画面高度的比例 |
 | `READABILITY_MIN_CONTRAST` | `3.0` | 最低 WCAG 文字对比度 |
 | `CONSISTENCY_MATCH_THRESHOLD` | `0.6` | 关键词相似度低于它算「没上到图上」 |
+| `BRAND_REVIEW_ENABLED` | `true` | 关掉则不产出 `brand` 报告 |
+| `BRAND_COLOR_DISTANCE` | `48` | 命中品牌色的 RGB 欧氏距离阈值 |
+| `BRAND_COLOR_MIN_RATIO` | `0.005` | 品牌色命中面积下限（像素占比） |
 | `MAX_PLATFORMS` | `4` | 单次请求平台数上限，超出返回 422 |
 | `MAX_CONCURRENT_IMAGES` | `4` | 并发出图上限 |
+| `MAX_CONCURRENT_TASKS` | `2` | 异步生成任务的并发上限 |
 | `HISTORY_LIMIT` | `100` | 历史列表返回上限 |
 | `CORS_ORIGINS` | `["*"]` | JSON 数组写法 |
 
@@ -399,14 +405,17 @@ curl -X POST http://127.0.0.1:8000/api/campaigns/generate \
 响应里的 `warnings` 列出所有降级情况（模型失败 / 图像失败 / 平台未收录 /
 图文评审发现的问题），前端用黄色提示条展示。**排查问题时先看它**。
 
-### 两套评分，别混淆
+### 三套评分，别混淆
 
 | 字段 | 来源 | 评的是什么 |
 |---|---|---|
 | `score` | LLM 评审 Agent | **文本方案**：策略清晰度、文案转化力、视觉可执行性、平台适配度 |
 | `vision` | OCR + 规则计算，**不调 LLM** | **成品图**：文字可读性、图文一致性 |
+| `brand` | 规则 + 像素计算，**不调 LLM** | **品牌遵守**：禁用词、偏好词、品牌色落实 |
 
-两者刻意并列而不合并。`vision` 里每个平台一份报告：
+三者刻意并列而不合并：来源与含义都不同，合并会让「分数掉了」无法归因。
+
+`vision` 里每个平台一份报告：
 
 ```jsonc
 {
@@ -426,8 +435,31 @@ curl -X POST http://127.0.0.1:8000/api/campaigns/generate \
 }
 ```
 
-`ocr="unavailable"` 表示**没评**（未装 rapidocr 或已关闭），
-不能读成「图片质量差」——这正是它不返回 0 分的原因。
+`brand` 则逐项列出**只在档案声明过的维度上**的得分：
+
+```jsonc
+{
+  "available": true,          // 没提供品牌档案时为 false，表示「未评」
+  "score": 100,               // 已声明维度的平均分
+  "checks": [
+    { "key": "forbidden_words", "label": "禁用词遵守", "available": false,
+      "detail": "品牌档案未声明禁用词" },
+    { "key": "preferred_words", "label": "偏好词使用", "available": true,
+      "score": 100, "detail": "用上 1/1 个偏好词", "issues": [] },
+    { "key": "brand_color", "label": "品牌色落实", "available": true,
+      "score": 100, "detail": "3/3 个平台的图里检出了品牌色", "issues": [] }
+  ],
+  "issues": []
+}
+```
+
+两处「没评」要分清楚，它们都不是「差」：
+
+- `vision.ocr_available=false`：没装 OCR 后端，读不到图上的字；
+- `brand.available=false`：没提供品牌档案，或档案什么都没约束，无可核对。
+
+这正是它们返回 0 分之外还需带一个 `available` 标志的原因 ——
+单看 0 分会被读成相反的结论。
 
 ### 排错用的两个开关
 
@@ -441,7 +473,7 @@ curl -X POST http://127.0.0.1:8000/api/campaigns/generate \
 ## 七、测试
 
 ```bash
-python -m pytest -p no:cacheprovider     # 全部（213 项）
+python -m pytest -p no:cacheprovider     # 全部（324 项）
 python -m pytest tests/test_agents.py    # 单个文件
 python -m pytest -k "composer"           # 按关键字
 python scripts/smoke_test.py             # 端到端冒烟，不需要 pytest
@@ -481,9 +513,9 @@ pytest 写缓存目录失败的警告。普通环境可以不加。
 | V0.1 | 最小可运行原型：FastAPI + 五 Agent 串行 + 演示模式 + 静态前端 | ✅ |
 | V0.2 | 接入真实图像生成 API，多平台尺寸，三态图片状态 | ✅ |
 | V0.3 | 评审与自优化闭环：多维评分、OCR 文字可读性、图文一致性 | ✅ |
-| V0.4 | 品牌档案与平台适配：品牌色/禁用词、四平台模板、质量检查 | ✅ |
+| V0.4 | 品牌档案与平台适配：品牌色/禁用词、四平台模板、品牌一致性评分 | ✅ 后端 |
 | V1.0 | 历史管理、异步任务、SQLite、用户鉴权、导出、发布检查 | ✅ 当前 |
-| 后续 | 分布式任务队列；图文评审结果的前端展示区块 | 规划中 |
+| 后续 | 分布式任务队列；`vision` / `brand` 的前端展示区块；品牌档案配置页 | 规划中 |
 
 详见 [`docs/ITERATION_PLAN.md`](docs/ITERATION_PLAN.md)。
 
@@ -491,9 +523,16 @@ pytest 写缓存目录失败的警告。普通环境可以不加。
 
 - 图文评审依赖可选依赖 rapidocr。未安装时 `vision` 会标记
   `ocr="unavailable"`，流程照常，但读不到图上的字
-- 图文评审的结论目前只通过 `warnings` 透出，前端还没有专门的展示区块
+- `vision` / `brand` 的结论目前只通过 `warnings` 透出，前端还没有专门的展示区块
+- **品牌档案只能通过接口的 `brand_profile` 字段传入**，前端没有配置页
+  （`static/profile.html` 是账号页，不是品牌档案页）
+- 品牌一致性**只在档案声明过的维度上评分**。没声明就报「未评」，
+  不会被判为不合格 —— 所以分数高不代表品牌做得全
 - OCR 只能判断「这些字在不在图上、够不够清楚」，不评价排版美观、
   配色协调这类主观质量
+- 品牌色检查在演示模式下**必然通过**：演示图是我们自己渲染的，会把声明的
+  品牌色真的画进 CTA 底色。它的价值体现在真实图像接口上 ——
+  那时模型可能完全忽略提示词里的配色要求
 - 异步任务由单进程执行，不是分布式任务队列
 - 默认存储仍为本地 JSON；可配置切换 SQLite
 
