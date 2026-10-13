@@ -97,7 +97,6 @@ async def generate_campaign(
         result.assets,
         forbidden_words=normalized.brand_profile.forbidden_words,
         include_title_warnings=False,
-        product_name=normalized.product_name,
     )
 
     record = CampaignResponse(
