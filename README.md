@@ -236,16 +236,18 @@ Closes #12
 visioncrew/
 ├── app/
 │   ├── main.py          应用工厂与启动入口
+│   ├── container.py     共享容器的类型定义（api 与组装根都依赖它）
 │   ├── bootstrap.py     组装根：所有对象在这里接线（换实现改这里）
+│   ├── auth.py          用户与会话存储
 │   ├── config.py        全部可调参数（唯一事实来源）
 │   ├── errors.py        异常层次
 │   ├── api/             HTTP 接口：deps / middleware / routes
 │   ├── models/          数据契约 + LLM 输出容错解析  ← 共享契约区
 │   ├── agents/          base + prompts + 五个独立 Agent
-│   ├── pipeline/        orchestrator（顺序）+ composer（素材合成）+ vision_review（图文评审）
+│   ├── pipeline/        orchestrator + composer + vision_review + background
 │   ├── clients/         LLM / 图像 / OCR 调用（协议 + 实现 + 重试 + Provider 注册表）
 │   ├── platforms/       平台规格注册表
-│   └── storage/         仓储协议 + JSON 原子实现
+│   └── storage/         仓储协议 + JSON/SQLite 实现 + 异步任务状态表
 ├── static/              原生前端（无构建步骤）
 ├── tests/               测试
 ├── scripts/             冒烟脚本
@@ -257,6 +259,10 @@ visioncrew/
 ```
 models → clients → agents → pipeline → api → main
 ```
+
+`api` 与 `bootstrap`（组装根）之间**没有依赖**：容器类型放在
+`app/container.py`，两边都只依赖它。这样 api 层不必反过来依赖组装根。
+详见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) 第一节。
 
 ### 我要改 X，该动哪个文件？
 

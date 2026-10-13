@@ -11,7 +11,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from app.api.tasks import TaskStore
+from app.storage.tasks import TaskStore
 
 
 def backdate(store: TaskStore, task_id: str, hours: float) -> None:

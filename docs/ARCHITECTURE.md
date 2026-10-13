@@ -8,28 +8,32 @@
 依赖是**单向**的，任何一层都不得反向依赖上层：
 
 ```
-                    ┌──────────────┐
-                    │   main.py    │  组装根：只负责接线
-                    └──────┬───────┘
-                           │
-        ┌──────────────────┼──────────────────┐
-        ▼                  ▼                  ▼
-   ┌─────────┐       ┌──────────┐       ┌──────────┐
-   │   api   │       │ pipeline │       │ storage  │
-   └────┬────┘       └────┬─────┘       └────┬─────┘
-        │                 │                  │
-        │                 ▼                  │
-        │            ┌─────────┐             │
-        │            │ agents  │             │
-        │            └────┬────┘             │
-        │                 │                  │
-        ▼                 ▼                  ▼
-   ┌──────────────────────────────────────────────┐
-   │  clients (LLM/Image)   platforms   models     │
-   └──────────────────────────────────────────────┘
-                           │
-                           ▼
-                      config / errors
+                        ┌──────────────┐
+                        │   main.py    │  入口：构造应用与生命周期
+                        └──────┬───────┘
+                  ┌────────────┴────────────┐
+                  ▼                         ▼
+          ┌───────────────┐         ┌───────────────┐
+          │  bootstrap.py │         │      api/     │
+          │   （组装根）   │         │  HTTP 与鉴权  │
+          └───────┬───────┘         └───────┬───────┘
+                  │                         │
+                  └────────────┬────────────┘
+                               ▼
+                      ┌──────────────────┐
+                      │   container.py   │  容器的类型定义 + 资源释放
+                      └────────┬─────────┘
+                               │
+        ┌──────────┬───────────┼───────────┬──────────┐
+        ▼          ▼           ▼           ▼          ▼
+    pipeline   storage     clients      auth      config
+        │          │
+        ▼          │
+     agents        │
+        │          │
+        └────┬─────┘
+             ▼
+   platforms / models / errors / logging_setup
 ```
 
 | 层 | 目录 | 职责 | 不许做的事 |
@@ -37,10 +41,21 @@
 | models | `app/models/` | 数据契约、容错解析 | 不依赖任何其他业务层 |
 | clients | `app/clients/` | 调外部模型，只管 IO | 不做业务判断，不决定降级策略 |
 | agents | `app/agents/` | 单个 Agent 的语义与兜底 | 不互相 import |
-| pipeline | `app/pipeline/` | 编排顺序、素材合成、图文评审 | 不含提示词与业务文案 |
-| storage | `app/storage/` | 结果持久化 | 不认识 Agent 与 HTTP |
-| api | `app/api/` | HTTP 契约、参数策略 | 不写业务逻辑 |
-| main | `app/main.py` | 组装、生命周期 | — |
+| pipeline | `app/pipeline/` | 编排顺序、素材合成、图文评审、后台执行 | 不含提示词与业务文案 |
+| storage | `app/storage/` | 结果与任务持久化 | 不认识 Agent 与 HTTP |
+| api | `app/api/` | HTTP 契约、参数策略、鉴权 | 不写业务逻辑，**不依赖组装根** |
+| container | `app/container.py` | 容器的类型定义与资源释放 | 不构造任何对象 |
+| bootstrap | `app/bootstrap.py` | 组装根：对象图在这里搭一次 | — |
+| main | `app/main.py` | 入口、生命周期 | — |
+
+**`api` 与 `bootstrap` 之间没有依赖。** 这一点是刻意维持的：容器类型
+原先定义在 `bootstrap.py` 里，于是 `api/deps.py` 必须
+`from app.bootstrap import AppContainer` —— api 层反过来依赖组装根，
+而组装根又要 import api（异步任务状态表当时放在 `api/tasks.py`），
+形成方向上的来回。现在：
+
+- 容器类型移到 `app/container.py`，两边都只依赖它；
+- 任务状态表移到 `app/storage/tasks.py`，它本来就是存储关注点。
 
 `models` 是最底层，**不依赖 platforms / clients / agents**。平台解析因此由调用方
 （Agent、Composer、路由）各自触发，而不是塞进数据模型。
@@ -56,10 +71,13 @@ visioncrew/
 │   ├── errors.py            异常层次
 │   ├── logging_setup.py     日志配置
 │   ├── api/
-│   │   ├── deps.py          依赖注入
+│   │   ├── deps.py          依赖注入（只依赖 container 的类型）
 │   │   ├── middleware.py    请求 ID + 耗时
 │   │   ├── router.py        /api 汇总
-│   │   └── routes/          health / campaigns / platforms
+│   │   └── routes/          health / auth / campaigns / platforms
+│   ├── container.py         共享容器的类型定义 + 资源释放
+│   ├── bootstrap.py         组装根：对象图在这里搭一次
+│   ├── auth.py              用户与会话存储（PBKDF2 + SQLite）
 │   ├── models/
 │   │   ├── agents.py        五个 Agent 的输出契约  ← 多人协作最重要的文件
 │   │   ├── assets.py        ImageAsset / PlatformAsset
@@ -78,20 +96,24 @@ visioncrew/
 │   ├── pipeline/
 │   │   ├── orchestrator.py  顺序执行 + 记录
 │   │   ├── composer.py      素材合成（并发 + 逐平台降级）
-│   │   └── vision_review.py 图文评审（OCR + 阈值判定，不调 LLM）
+│   │   ├── vision_review.py 图文评审（OCR + 阈值判定，不调 LLM）
+│   │   ├── background.py    受控后台执行（并发上限 + 强引用 + 异常出口）
+│   │   └── quality.py       无模型质量检查（禁用词 / 绝对化表述）
 │   ├── clients/
 │   │   ├── base.py          LLMClient / ImageClient / OCRClient 协议
 │   │   ├── llm.py           OpenAI 兼容实现 + 演示实现
 │   │   ├── image.py         图像实现 + 演示实现 + PNG 占位图渲染
 │   │   ├── ocr.py           rapidocr 实现 + 不可用占位实现
 │   │   ├── http_retry.py    共享重试/退避
-│   │   └── factory.py       Provider 注册表
+│   │   └── factory.py       Provider 注册表（LLM / 图像 / OCR）
 │   ├── platforms/specs.py   平台规格注册表
 │   └── storage/
-│       ├── base.py          CampaignRepository 协议
-│       └── json_repo.py     JSON 实现（原子写）
+│       ├── base.py          CampaignRepository 协议 + 共享 id 校验
+│       ├── json_repo.py     JSON 实现（原子写）
+│       ├── sqlite_repo.py   SQLite 实现
+│       └── tasks.py         异步任务状态表
 ├── static/                  原生前端
-├── tests/                   213 项测试
+├── tests/                   265 项测试
 ├── scripts/smoke_test.py    不依赖 pytest 的端到端检查
 └── docs/
     ├── ARCHITECTURE.md      本文

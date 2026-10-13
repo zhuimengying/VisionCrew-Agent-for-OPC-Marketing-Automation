@@ -24,7 +24,7 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request, status
 
 from app.auth import User
-from app.bootstrap import AppContainer
+from app.container import AppContainer
 
 
 def get_container(request: Request) -> AppContainer:

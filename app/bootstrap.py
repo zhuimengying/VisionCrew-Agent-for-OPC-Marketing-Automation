@@ -4,11 +4,12 @@
 因此测试时可以把任意一个部件换成假实现，不需要 monkeypatch。
 
 想换存储后端、换模型 Provider、加一个 Agent，改的都是这个文件。
+
+容器的**类型**定义在 `app/container.py`，这里只负责构造 —— 这样
+`app/api/` 可以只依赖类型模块，而不必反过来依赖组装根本身。
 """
 
 from __future__ import annotations
-
-from dataclasses import dataclass
 
 import httpx
 
@@ -17,9 +18,10 @@ from app.agents.optimizer import OptimizerAgent
 from app.agents.reviewer import ReviewerAgent
 from app.agents.strategy import StrategyAgent
 from app.agents.visual import VisualAgent
-from app.clients.base import ImageClient, LLMClient, OCRClient
+from app.auth import AuthStore
 from app.clients.factory import build_image_client, build_llm_client, build_ocr_client
 from app.config import Settings
+from app.container import AppContainer
 from app.logging_setup import get_logger
 from app.pipeline.background import BackgroundRunner
 from app.pipeline.composer import AssetComposer
@@ -28,36 +30,9 @@ from app.pipeline.vision_review import VisionReviewer
 from app.storage.base import CampaignRepository
 from app.storage.json_repo import JsonCampaignRepository
 from app.storage.sqlite_repo import SqliteCampaignRepository
-from app.api.tasks import TaskStore
-from app.auth import AuthStore
+from app.storage.tasks import TaskStore
 
 logger = get_logger(__name__)
-
-
-@dataclass(slots=True)
-class AppContainer:
-    """进程级共享依赖。放在 `app.state.container` 上供路由取用。"""
-
-    settings: Settings
-    http: httpx.AsyncClient
-    llm: LLMClient
-    image: ImageClient
-    ocr: OCRClient
-    orchestrator: CampaignOrchestrator
-    #: 异步生成任务的受控执行器（并发上限 + 强引用 + 异常观测）
-    background: BackgroundRunner
-    repository: CampaignRepository
-    task_store: TaskStore
-    auth: AuthStore
-
-    async def aclose(self) -> None:
-        """释放资源。顺序与创建相反。"""
-        # 先收后台任务：它们还在用 orchestrator 与仓储，必须跑完或被取消
-        await self.background.aclose()
-        await self.ocr.aclose()
-        await self.image.aclose()
-        await self.llm.aclose()
-        await self.http.aclose()
 
 
 def build_container(settings: Settings) -> AppContainer:
@@ -118,4 +93,4 @@ def build_container(settings: Settings) -> AppContainer:
     )
 
 
-__all__ = ["AppContainer", "build_container"]
+__all__ = ["build_container"]
