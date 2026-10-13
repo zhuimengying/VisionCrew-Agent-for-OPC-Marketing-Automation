@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 
 from app.clients.base import ImageClient
-from app.clients.image import render_placeholder_svg
+from app.clients.image import render_request_placeholder
 from app.logging_setup import get_logger
 from app.models.agents import CopyOutput, VisualOutput
 from app.models.assets import ImageAsset, ImageRequest, PlatformAsset
@@ -51,7 +51,7 @@ class AssetComposer:
                 # 第二层保险：仍然只影响这一个平台。
                 self._logger.error("平台 %s 素材合成异常：%s", item.display_name, result)
                 ctx.warn(f"{item.display_name} 素材合成异常，已降级为纯文本素材。")
-                assets[item.display_name] = self._text_only_asset(item, copy, visual, prompt)
+                assets[item.display_name] = self._text_only_asset(item, copy, visual, prompt, ctx)
             else:
                 assets[item.display_name] = result
         return assets
@@ -66,24 +66,21 @@ class AssetComposer:
         ctx: CampaignContext,
     ) -> PlatformAsset:
         spec = item.spec
+        request = self._image_request(item, copy, visual, prompt, ctx)
         try:
             async with self._semaphore:
-                image = await self._image.generate(
-                    ImageRequest(
-                        prompt=prompt,
-                        platform=item.display_name,
-                        size=spec.size,
-                        negative_prompt=visual.negative_prompt,
-                    )
-                )
+                image = await self._image.generate(request)
         except Exception as exc:  # 图像客户端约定不抛异常，这里是第三层保险
+            # 这条路径「本不该发生」（客户端契约是不抛异常），所以这里用内联
+            # data URI 而不是落盘：Composer 不该为此承担文件系统依赖。
+            # 正常路径的落盘由图像客户端自己负责，见 persist_placeholder。
             self._logger.error("平台 %s 图像生成调用异常：%s", item.display_name, exc)
             image = ImageAsset(
                 status="failed",
                 source="client",
                 error=f"{type(exc).__name__}: {exc}",
                 prompt=prompt,
-                fallback_image_url=render_placeholder_svg(item.display_name, spec.size),
+                fallback_image_url=render_request_placeholder(request),
             )
 
         if image.status == "failed":
@@ -95,7 +92,7 @@ class AssetComposer:
             title_max_chars=spec.title_max_chars,
             headline=copy.headline,
             copy_text=self._resolve_platform_copy(copy, item),
-            cta=copy.cta or "立即了解",
+            cta=request.cta,
             visual_prompt=prompt,
             negative_prompt=visual.negative_prompt,
             layout=visual.layout,
@@ -108,14 +105,16 @@ class AssetComposer:
         copy: CopyOutput,
         visual: VisualOutput,
         prompt: str,
+        ctx: CampaignContext,
     ) -> PlatformAsset:
+        request = self._image_request(item, copy, visual, prompt, ctx)
         return PlatformAsset(
             platform=item.display_name,
             size=item.spec.size,
             title_max_chars=item.spec.title_max_chars,
             headline=copy.headline,
             copy_text=self._resolve_platform_copy(copy, item),
-            cta=copy.cta or "立即了解",
+            cta=request.cta,
             visual_prompt=prompt,
             negative_prompt=visual.negative_prompt,
             layout=visual.layout,
@@ -124,8 +123,36 @@ class AssetComposer:
                 source="composer",
                 error="素材合成阶段出现异常",
                 prompt=prompt,
-                fallback_image_url=render_placeholder_svg(item.display_name, item.spec.size),
+                fallback_image_url=render_request_placeholder(request),
             ),
+        )
+
+    def _image_request(
+        self,
+        item: ResolvedPlatform,
+        copy: CopyOutput,
+        visual: VisualOutput,
+        prompt: str,
+        ctx: CampaignContext,
+    ) -> ImageRequest:
+        """组装图像请求，顺带把文案一起带下去。
+
+        真实接口可以拿这些字段拼更准的提示词；演示客户端靠它们把字画进图里，
+        这样 V0.3 的图文评审在离线演示下也有真实的图可评。
+        注意 `cta` 只在这里解析一次，`PlatformAsset.cta` 直接复用它的结果——
+        两边各算一次的话，图上画的字和接口返回的字段就可能对不上。
+        """
+        profile = ctx.request.brand_profile
+        return ImageRequest(
+            prompt=prompt,
+            platform=item.display_name,
+            size=item.spec.size,
+            negative_prompt=visual.negative_prompt,
+            headline=copy.headline,
+            sub_headline=copy.sub_headline,
+            cta=copy.cta or "立即了解",
+            product_name=ctx.request.product_name,
+            brand_colors=list(profile.colors),
         )
 
     @staticmethod

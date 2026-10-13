@@ -5,6 +5,9 @@
 - 复制 `.env.example` 为 `.env`；演示保持 `DEMO_MODE=true`。
 - 确认没有真实密钥进入 Git。
 - 默认 JSON 存储可直接启动；需要 SQLite 时设置 `STORAGE_BACKEND=sqlite`。
+- **图文评审（可选）**：想在演示里展示 OCR 可读性与图文一致性，
+  先 `pip install -r requirements-ocr.txt`。不装也能跑通全部流程，
+  只是响应里的 `vision` 会标记 `ocr="unavailable"`。
 
 ## 自动验证
 
@@ -13,7 +16,7 @@ python -m pytest -p no:cacheprovider
 python scripts/smoke_test.py
 ```
 
-预期：全部测试通过，冒烟脚本显示“全部通过”。
+预期：全部测试通过（共 213 项），冒烟脚本显示“全部通过”。
 
 ## 演示流程
 
@@ -26,7 +29,9 @@ python scripts/smoke_test.py
 
 ## 发布边界
 
-- 本版本无用户鉴权，适合本地或内网演示。
+- 业务接口需要用户鉴权（`/api/auth/register`、`/api/auth/login` 换 Bearer Token），
+  仅适合本地或内网演示。
 - 异步任务状态使用 SQLite 持久化，任务保留时长由 `TASK_RETENTION_HOURS` 控制。
 - 未配置模型密钥时自动使用演示实现，不代表真实模型质量。
+- 图文评审的结论目前通过 `warnings` 透出，前端尚无专门的展示区块。
 - Git 提交后再由维护者决定是否推送远程和创建版本标签。

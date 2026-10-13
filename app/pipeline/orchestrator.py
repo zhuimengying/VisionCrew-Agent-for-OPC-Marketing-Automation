@@ -24,7 +24,9 @@ from app.models.agents import ReviewOutput
 from app.models.assets import PlatformAsset
 from app.models.campaign import AgentStep, CampaignRequest
 from app.models.context import CampaignContext
+from app.models.vision import VisionReview
 from app.pipeline.composer import AssetComposer
+from app.pipeline.vision_review import VisionReviewer
 
 TOutput = TypeVar("TOutput")
 
@@ -34,6 +36,8 @@ class CampaignResult:
     steps: list[AgentStep] = field(default_factory=list)
     assets: dict[str, PlatformAsset] = field(default_factory=dict)
     review: ReviewOutput = field(default_factory=ReviewOutput)
+    #: V0.3 的图文评审结果（可读性 + 一致性）。未启用时是空报告。
+    vision: VisionReview = field(default_factory=VisionReview)
     warnings: list[str] = field(default_factory=list)
     duration_ms: int = 0
     iteration_count: int = 0
@@ -51,6 +55,7 @@ class CampaignOrchestrator:
         reviewer: ReviewerAgent,
         optimizer: OptimizerAgent,
         composer: AssetComposer,
+        vision_reviewer: VisionReviewer | None = None,
         optimization_enabled: bool = True,
         optimization_score_threshold: int = 75,
         optimization_max_iterations: int = 1,
@@ -61,6 +66,8 @@ class CampaignOrchestrator:
         self._reviewer = reviewer
         self._optimizer = optimizer
         self._composer = composer
+        # 可选依赖：不传就完全跳过图文评审，老测试与老用法不受影响
+        self._vision_reviewer = vision_reviewer
         self._optimization_enabled = optimization_enabled
         self._optimization_score_threshold = optimization_score_threshold
         self._optimization_max_iterations = max(0, optimization_max_iterations)
@@ -138,6 +145,13 @@ class CampaignOrchestrator:
                 candidate_snapshot,
             ]
 
+        # 图文评审放在最后：此时 assets 已是最终选定的那一版，所以只评一次。
+        # 它不参与迭代选择——迭代比的是文本方案分，而字号/对比度这类问题
+        # 改文案也未必修得好，把它拉进选择标准只会让迭代结果难以解释。
+        vision = VisionReview()
+        if self._vision_reviewer is not None:
+            vision = await self._vision_reviewer.review(ctx, assets)
+
         duration_ms = int((time.perf_counter() - started) * 1000)
         self._logger.info(
             "活动生成完成：%s，平台 %d 个，耗时 %dms，降级提示 %d 条",
@@ -151,6 +165,7 @@ class CampaignOrchestrator:
             steps=steps,
             assets=assets,
             review=selected_review,
+            vision=vision,
             warnings=list(ctx.warnings),
             duration_ms=duration_ms,
             iteration_count=iteration_count,

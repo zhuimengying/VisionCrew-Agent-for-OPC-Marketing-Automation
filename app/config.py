@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     # ---- 运行参数 ----
     max_platforms: int = 4
     max_concurrent_images: int = 4
+    #: 异步生成任务的并发上限。每个任务都是一整条流水线（5 次 LLM +
+    #: N 次图像生成 + OCR），没有上限时连点几下就能打满线程池与外部配额。
+    max_concurrent_tasks: int = 2
     history_limit: int = 100
     task_retention_hours: int = 24
     auth_token_hours: int = 24
@@ -62,6 +65,21 @@ class Settings(BaseSettings):
     optimization_enabled: bool = True
     optimization_score_threshold: int = 75
     optimization_max_iterations: int = 1
+
+    # ---- 图文评审（V0.3）----
+    #: 总开关。关闭后不装载 OCR，响应里也不产出 vision 报告。
+    vision_review_enabled: bool = True
+    #: OCR 后端：auto=装了 rapidocr 就用；rapidocr=强制用；none=强制关闭
+    ocr_backend: str = "auto"
+    #: 识别置信度下限，低于它的文字块不作为判读依据
+    ocr_min_confidence: float = 0.5
+    #: 最小字号占画面高度的比例，低于它判为「字太小」
+    readability_min_font_ratio: float = 0.02
+    #: 最低 WCAG 对比度，低于它判为「看不清」
+    readability_min_contrast: float = 3.0
+    #: 关键词命中阈值，相似度低于它的算「没上到图上」
+    consistency_match_threshold: float = 0.6
+
     #: 环境变量写法：CORS_ORIGINS='["https://example.com"]'
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
 
@@ -91,6 +109,28 @@ class Settings(BaseSettings):
             raise ValueError("optimization_score_threshold 必须在 0-100 之间")
         return value
 
+    @field_validator("ocr_backend", mode="after")
+    @classmethod
+    def _normalize_ocr_backend(cls, value: str) -> str:
+        normalized = value.strip().lower() or "auto"
+        if normalized not in {"auto", "rapidocr", "none"}:
+            raise ValueError("ocr_backend 只能是 auto、rapidocr 或 none")
+        return normalized
+
+    @field_validator("consistency_match_threshold")
+    @classmethod
+    def _validate_match_threshold(cls, value: float) -> float:
+        if not 0.0 <= value <= 1.0:
+            raise ValueError("consistency_match_threshold 必须在 0-1 之间")
+        return value
+
+    @field_validator("readability_min_font_ratio")
+    @classmethod
+    def _validate_font_ratio(cls, value: float) -> float:
+        if not 0.0 < value < 1.0:
+            raise ValueError("readability_min_font_ratio 必须在 0-1 之间")
+        return value
+
     @field_validator("task_retention_hours")
     @classmethod
     def _validate_retention(cls, value: int) -> int:
@@ -118,13 +158,22 @@ class Settings(BaseSettings):
 
     @property
     def image_enabled(self) -> bool:
-        """真实图像生成是否可用；否则使用内置 SVG 占位图。"""
+        """真实图像生成是否可用；否则使用内置 PNG 占位图。"""
         return (
             not self.demo_mode
             and bool(self.image_api_base_url.strip())
             and bool(self.image_api_key.strip())
             and bool(self.image_model.strip())
         )
+
+    @property
+    def ocr_requested(self) -> bool:
+        """是否应当尝试装载 OCR 后端。
+
+        与 `llm_enabled` 不同，这里没有「密钥」概念——OCR 是本地能力，
+        所以只看开关与后端选择。
+        """
+        return self.vision_review_enabled and self.ocr_backend != "none"
 
     def ensure_directories(self) -> None:
         """创建运行期需要的目录。
@@ -159,6 +208,10 @@ class Settings(BaseSettings):
             "tasks": {
                 "async_enabled": True,
                 "retention_hours": self.task_retention_hours,
+            },
+            "vision": {
+                "enabled": self.vision_review_enabled,
+                "ocr_backend": self.ocr_backend,
             },
         }
 

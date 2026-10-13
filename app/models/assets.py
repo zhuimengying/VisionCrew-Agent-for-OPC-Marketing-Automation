@@ -10,6 +10,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.models.vision import PlatformVisionReview
+
 #: success=真实生成成功；demo=未配置图像接口，使用内置占位图；failed=调用失败
 ImageStatus = Literal["success", "demo", "failed"]
 
@@ -21,6 +23,15 @@ class ImageRequest(BaseModel):
     platform: str
     size: str
     negative_prompt: str = ""
+
+    #: 以下字段把文案一起带到图像客户端。真实接口可以用它们拼提示词；
+    #: 演示客户端直接用它们把字画进图里——这样 V0.3 的图文评审
+    #: 在离线演示下也有真实的图可评，而不是对着一张空白占位图算分。
+    headline: str = ""
+    sub_headline: str = ""
+    cta: str = ""
+    product_name: str = ""
+    brand_colors: list[str] = Field(default_factory=list)
 
 
 class ImageAsset(BaseModel):
@@ -61,6 +72,10 @@ class PlatformAsset(BaseModel):
     negative_prompt: str = ""
     layout: str = ""
     image: ImageAsset = Field(default_factory=ImageAsset)
+    #: V0.3 的图文评审结果。None 表示这次没做图文评审（功能关闭或未接线）；
+    #: 做过但 OCR 后端不可用时，这里是一个 ocr="unavailable" 的报告而不是 None，
+    #: 好让使用者能区分「没评」和「想评但没条件评」。
+    vision: PlatformVisionReview | None = None
 
 
 __all__ = ["ImageAsset", "ImageRequest", "ImageStatus", "PlatformAsset"]

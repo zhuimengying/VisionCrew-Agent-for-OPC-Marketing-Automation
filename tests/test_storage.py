@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import sqlite3
 from uuid import uuid4
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -190,3 +191,100 @@ class TestSqliteRepository:
         assert repo.get("../../outside") is None
         with pytest.raises(StorageError):
             repo.save(_record("../../outside", datetime(2026, 1, 1)))
+
+
+# ----------------------------------------------------------------------
+# 两个实现必须一致的行为
+# ----------------------------------------------------------------------
+def corrupt_one_record(repo: object, campaign_id: str) -> None:
+    """绕过仓储，直接塞一条结构损坏的记录。"""
+    if isinstance(repo, JsonCampaignRepository):
+        path = repo._dir / f"{campaign_id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{ 这不是合法 JSON", encoding="utf-8")
+        return
+    with sqlite3.connect(repo._path) as connection:  # type: ignore[attr-defined]
+        connection.execute(
+            "INSERT OR REPLACE INTO campaigns"
+            " (id, owner_id, created_at, product_name, overall_score, payload)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (
+                campaign_id,
+                None,
+                datetime(2026, 1, 1).isoformat(),
+                "坏记录",
+                0,
+                "{ 这不是合法 JSON",
+            ),
+        )
+
+
+@pytest.fixture(params=["json", "sqlite"])
+def any_repo(request: pytest.FixtureRequest, work_dir: Path):
+    """把同一份契约跑在两个实现上。
+
+    各写各的测试，行为就会悄悄跑偏 —— 这正是本次修掉的问题：json 实现
+    跳过损坏记录、sqlite 实现抛异常，同一个协议换个后端可用性就变了。
+    """
+    if request.param == "json":
+        return JsonCampaignRepository(work_dir / "shared" / "data")
+    return SqliteCampaignRepository(work_dir / "shared" / "shared.db")
+
+
+class TestSharedContract:
+    """两个实现行为一致性的守卫。"""
+
+    def test_roundtrip(self, any_repo) -> None:
+        any_repo.save(_record(_ID_OLD, datetime(2026, 1, 1)))
+
+        loaded = any_repo.get(_ID_OLD)
+
+        assert loaded is not None
+        assert loaded.request.product_name == "测试咖啡杯"
+
+    def test_unknown_id_returns_none(self, any_repo) -> None:
+        assert any_repo.get(_ID_NEW) is None
+
+    @pytest.mark.parametrize(
+        "bad_id",
+        ["", "not-a-uuid", "../../../etc/passwd", "..\\..\\windows\\system32", "a" * 10],
+    )
+    def test_unsafe_ids_rejected_on_read(self, any_repo, bad_id: str) -> None:
+        """回归：id 来自 URL，直接拼路径会形成目录穿越。"""
+        assert any_repo.get(bad_id) is None
+
+    def test_unsafe_id_rejected_on_write(self, any_repo) -> None:
+        with pytest.raises(StorageError):
+            any_repo.save(_record("../../evil", datetime(2026, 1, 1)))
+
+    def test_list_is_sorted_by_time_desc(self, any_repo) -> None:
+        now = datetime(2026, 6, 1, 12, 0, 0)
+        any_repo.save(_record(_ID_OLD, now - timedelta(days=2), product="较旧的产品"))
+        any_repo.save(_record(_ID_NEW, now, product="最新的产品"))
+
+        assert [item.product_name for item in any_repo.list()] == ["最新的产品", "较旧的产品"]
+
+    def test_limit_is_respected(self, any_repo) -> None:
+        base = datetime(2026, 1, 1)
+        any_repo.save(_record(_ID_OLD, base))
+        any_repo.save(_record(_ID_NEW, base + timedelta(hours=1)))
+
+        items = any_repo.list(limit=1)
+
+        assert len(items) == 1
+        assert items[0].id == _ID_NEW
+
+    def test_corrupt_record_is_skipped_not_raised(self, any_repo) -> None:
+        """回归：一个实现跳过、另一个抛异常，换个后端历史页就整体打不开。"""
+        any_repo.save(_record(_ID_OLD, datetime(2026, 1, 1)))
+        corrupt_one_record(any_repo, _ID_NEW)
+
+        items = any_repo.list()
+
+        assert [item.id for item in items] == [_ID_OLD]
+
+    def test_corrupt_record_reads_as_missing(self, any_repo) -> None:
+        """损坏的单条记录按「不存在」处理，两个实现都要如此。"""
+        corrupt_one_record(any_repo, _ID_OLD)
+
+        assert any_repo.get(_ID_OLD) is None

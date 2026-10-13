@@ -1,8 +1,8 @@
 """外部依赖的抽象契约。
 
 用 Protocol（结构化子类型）而不是抽象基类，是为了让替换实现不需要继承：
-只要方法签名对得上，自定义的本地模型 Provider 就是合法的 LLMClient，
-不必 import 本项目的任何基类。这直接服务于 V0.5 的「多 Provider 架构」。
+只要方法签名对得上，自定义的 Provider 实现就是合法的 LLMClient，
+不必 import 本项目的任何基类。
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any, Protocol, runtime_checkable
 
 from app.models.assets import ImageAsset, ImageRequest
+from app.models.vision import OCRRequest, OCRResult
 
 
 @runtime_checkable
@@ -36,7 +37,6 @@ class LLMClient(Protocol):
         """释放自身独占的资源。
 
         注意：共享的 HTTP 连接池由容器持有和关闭，这里不要关它。
-        这个钩子的存在是为了将来「持有 GPU 显存」的本地 Provider。
         """
         ...
 
@@ -58,4 +58,34 @@ class ImageClient(Protocol):
         ...
 
 
-__all__ = ["ImageClient", "LLMClient"]
+@runtime_checkable
+class OCRClient(Protocol):
+    """文字识别客户端（V0.3 的图文评审用）。
+
+    与 `ImageClient` 同一约定：**本方法不抛异常**。失败与「后端不可用」
+    都编码进 `OCRResult.status`，因为可读性与一致性只是加分项，
+    识别不出来不该让整次生成失败。
+    """
+
+    @property
+    def backend(self) -> str:
+        """后端标识，用于在响应里说明「谁认的字」。"""
+        ...
+
+    @property
+    def available(self) -> bool:
+        """后端是否可用。
+
+        为 False 时调用方应当直接跳过识别，而不是等一次注定失败的超时。
+        """
+        ...
+
+    async def extract(self, request: OCRRequest) -> OCRResult:
+        """识别图片中的文字，并带上判读可读性所需的事实。"""
+        ...
+
+    async def aclose(self) -> None:
+        ...
+
+
+__all__ = ["ImageClient", "LLMClient", "OCRClient"]

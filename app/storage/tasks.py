@@ -1,14 +1,24 @@
-"""单进程异步任务状态表。"""
+"""异步任务状态表（存储层）。
+
+它在这里，而不是原先的 `app/api/tasks.py`：任务状态的持久化是**存储关注点**，
+与 HTTP 无关。放在 api 层曾带来两个具体问题：
+
+- 组装根 `bootstrap` 必须 import api 包的内部模块，而 api 的依赖注入又要
+  import 组装根，形成方向上的来回；
+- 「存储后端」这个概念被拆到两处 —— `STORAGE_BACKEND=json` 时活动记录走
+  JSON，任务状态却仍然写 SQLite，配置语义对不上。
+
+`database_path=None` 时退化为纯内存存储，便于单元测试。
+"""
 
 from __future__ import annotations
 
 import json
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Awaitable, Callable
 from uuid import uuid4
-from datetime import timedelta
 
 
 @dataclass
@@ -48,7 +58,14 @@ class TaskStore:
     def get(self, task_id: str, user_id: str | None = None) -> TaskRecord | None:
         task = self._tasks.get(task_id)
         if task is not None:
+            if self._expired(task):
+                # 过期任务即便还躺在缓存里也不能再返回。只删库是不够的：
+                # get() 优先读内存，单进程部署下所有任务都在这里，
+                # 那样保留期就形同虚设。
+                self._tasks.pop(task_id, None)
+                return None
             return task if user_id is None or task.user_id == user_id else None
+
         if self._path is None:
             return None
         with sqlite3.connect(self._path) as connection:
@@ -66,6 +83,9 @@ class TaskStore:
             result=json.loads(row[4]) if row[4] else None,
             error=row[5],
         )
+        if self._expired(task):
+            # 过期任务不入缓存，否则反复查询历史任务会把内存撑大
+            return None
         self._tasks[task.id] = task
         return task
 
@@ -78,19 +98,42 @@ class TaskStore:
                 VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET
                 user_id=excluded.user_id,
                 status=excluded.status, result=excluded.result, error=excluded.error""",
-                (task.id, task.user_id, task.status, task.created_at.isoformat(),
-                 json.dumps(
-                     task.result.model_dump(mode="json")
-                     if hasattr(task.result, "model_dump") else task.result,
-                     ensure_ascii=False, default=str,
-                 )
-                 if task.result is not None else None, task.error),
+                (
+                    task.id,
+                    task.user_id,
+                    task.status,
+                    task.created_at.isoformat(),
+                    json.dumps(
+                        task.result.model_dump(mode="json")
+                        if hasattr(task.result, "model_dump")
+                        else task.result,
+                        ensure_ascii=False,
+                        default=str,
+                    )
+                    if task.result is not None
+                    else None,
+                    task.error,
+                ),
             )
 
+    def _expired(self, task: TaskRecord) -> bool:
+        """是否已超出保留期。"""
+        return task.created_at < datetime.now() - timedelta(hours=self._retention_hours)
+
     def cleanup(self) -> None:
+        """按保留期清理过期任务。
+
+        **内存缓存必须先清**：`get()` 优先读它，只删库的话过期任务照样
+        查得到（单进程部署下所有任务都在缓存里，等于保留期不起作用），
+        而且这个字典会只增不减。
+        """
+        cutoff = datetime.now() - timedelta(hours=self._retention_hours)
+        for task_id, task in list(self._tasks.items()):
+            if task.created_at < cutoff:
+                del self._tasks[task_id]
+
         if self._path is None:
             return
-        cutoff = datetime.now() - timedelta(hours=self._retention_hours)
         with sqlite3.connect(self._path) as connection:
             connection.execute(
                 "DELETE FROM async_tasks WHERE created_at < ?",

@@ -10,6 +10,13 @@ from uuid import uuid4
 EXPECTED_AGENT_ORDER = ["strategy", "copywriter", "visual", "reviewer", "optimizer"]
 
 
+def _rapidocr_installed() -> bool:
+    """rapidocr 是可选依赖，测试必须在装与不装两种环境下都通过。"""
+    import importlib.util
+
+    return importlib.util.find_spec("rapidocr") is not None
+
+
 class TestHealth:
     async def test_reports_status_and_capabilities(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/api/health")
@@ -22,6 +29,7 @@ class TestHealth:
         assert body["image"]["enabled"] is False
         assert body["storage"]["backend"] == "json"
         assert body["tasks"]["async_enabled"] is True
+        assert body["vision"]["enabled"] is True
 
     async def test_does_not_leak_secrets(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/api/health")
@@ -102,13 +110,15 @@ class TestGenerate:
         assert response.status_code == 202
         task_id = response.json()["task_id"]
 
-        for _ in range(20):
+        # 等待窗口放宽到 10 秒：加了 OCR 图文评审后，单次生成会多花约 1 秒
+        # （首次还要装载 ONNX 模型），原来 20×0.01s 的窗口不够用。
+        for _ in range(200):
             status = await client.get(f"/api/campaigns/tasks/{task_id}")
             assert status.status_code == 200
             if status.json()["status"] == "completed":
                 assert status.json()["result"]["score"]["overall_score"] == 84
                 break
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.05)
         else:
             raise AssertionError("异步任务未在限定时间内完成")
 
@@ -137,7 +147,69 @@ class TestGenerate:
 
         assert {"headline", "copy", "cta", "size", "image"} <= set(asset)
         assert asset["image"]["status"] == "demo"
-        assert asset["image"]["image_url"].startswith("data:image/svg+xml")
+        # 演示图现在与真实图像走同一种形式：落到 /generated/ 下的 PNG。
+        # 内联 base64 会让单条记录涨到 230 KB 量级（其中 95% 是图），
+        # 详见 app/clients/image.py 的 persist_placeholder。
+        assert asset["image"]["image_url"].startswith("/generated/")
+        assert asset["image"]["image_url"].endswith(".png")
+
+    async def test_vision_review_is_reported(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """V0.3：图文评审结果要出现在响应里，且每个平台都有报告。
+
+        只校验结构，不假设 OCR 装没装——这样没装 rapidocr 的环境也能跑。
+        """
+        response = await client.post("/api/campaigns/generate", json=sample_payload)
+        record = response.json()
+
+        vision = record["vision"]
+        assert {
+            "platforms",
+            "overall_score",
+            "readability_score",
+            "consistency_score",
+            "ocr_available",
+            "ocr_backend",
+        } <= set(vision)
+        assert set(vision["platforms"]) == set(record["final_assets"])
+
+        for name, asset in record["final_assets"].items():
+            report = asset["vision"]
+            assert report is not None, f"{name} 缺少图文评审报告"
+            assert report["platform"] == name
+            assert report["ocr"] in {"ok", "unavailable", "failed"}
+
+    async def test_vision_review_reads_the_demo_image(
+        self,
+        client: httpx.AsyncClient,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """装了 OCR 后端时，演示图里的文案应被真的认出来。
+
+        这是「功能确实落地」与「只是返回了空壳」之间的分界线。
+        """
+        if not _rapidocr_installed():
+            pytest.skip("未安装 rapidocr，跳过真实识别断言")
+
+        response = await client.post("/api/campaigns/generate", json=sample_payload)
+        record = response.json()
+        vision = record["vision"]
+
+        assert vision["ocr_available"] is True
+        assert vision["ocr_backend"] == "rapidocr"
+        assert vision["overall_score"] > 0
+
+        for name, asset in record["final_assets"].items():
+            report = asset["vision"]
+            assert report["ocr"] == "ok", f"{name} 识别失败：{report['ocr_error']}"
+            assert report["texts"], f"{name} 没有识别到任何文字"
+            assert report["readability"]["available"] is True
+            # 演示图是一张合格的营销图，不该被自家的检查判为不合格
+            assert report["readability"]["issues"] == []
+            assert report["consistency"]["missing"] == []
 
     async def test_unknown_platform_gets_warning_not_error(
         self,
@@ -301,6 +373,48 @@ class TestHistory:
         assert "text/markdown" in response.headers["content-type"]
         assert sample_payload["product_name"] in response.text
         assert "小红书" in response.text
+
+    async def test_export_finds_headline_by_agent_name(
+        self,
+        client: httpx.AsyncClient,
+        app,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """回归：导出曾硬编码 `steps[1]`。
+
+        步骤顺序一旦调整（或某个 Agent 被插到前面），`steps[1]` 就会静默取到
+        别的 Agent 的输出，导出的「核心文案」标题直接是错的 —— 而且不会报错。
+        """
+        from datetime import datetime
+
+        from app.models.campaign import AgentStep, CampaignRequest, CampaignResponse
+
+        token = client.headers["Authorization"].removeprefix("Bearer ")
+        user = app.state.container.auth.resolve(token)
+        assert user is not None
+
+        record = CampaignResponse(
+            id="33333333-3333-3333-3333-333333333333",
+            owner_id=user.id,
+            created_at=datetime(2026, 1, 1),
+            request=CampaignRequest(**sample_payload),
+            steps=[
+                # 故意把文案 Agent 放在下标 2 而不是 1
+                AgentStep(agent="strategy", title="策划 Agent", output={}),
+                AgentStep(agent="visual", title="视觉 Agent", output={}),
+                AgentStep(
+                    agent="copywriter",
+                    title="文案 Agent",
+                    output={"headline": "按名字应该找到的标题"},
+                ),
+            ],
+        )
+        app.state.container.repository.save(record)
+
+        response = await client.get(f"/api/campaigns/{record.id}/export")
+
+        assert response.status_code == 200
+        assert "按名字应该找到的标题" in response.text
 
     async def test_unknown_id_returns_404(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/api/campaigns/00000000-0000-0000-0000-000000000000")

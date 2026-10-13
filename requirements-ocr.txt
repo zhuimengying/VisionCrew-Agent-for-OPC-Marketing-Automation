@@ -1,0 +1,19 @@
+# 可选的图文评审 OCR 后端（V0.3）。
+#
+#   pip install -r requirements-ocr.txt
+#
+# 不装会怎样：整套流程照常跑通，只是 /api/campaigns/generate 响应里的
+# vision 块会如实标记 ocr="unavailable"、ocr_available=false，
+# 而不是给出一堆 0 分让人误以为图片质量很差。
+#
+# 装了会怎样：文字可读性（字号占比、WCAG 对比度、贴边裁切风险）与
+# 图文一致性（产品名/标题/CTA 是否真的上了图）才真正生效。
+#
+# 为什么可以直接装：这是纯本地推理，模型随包分发（PP-OCRv6，约 26MB），
+# 装完即可离线识别，不需要密钥、不需要 torch、不需要 CUDA。
+#
+# 注意：不要装 rapidocr-onnxruntime。它是这个包的旧名，
+# 已被冻结在 requires_python <3.13 的版本上，在本项目（Python 3.13）会装不上。
+-r requirements.txt
+
+rapidocr>=3.10

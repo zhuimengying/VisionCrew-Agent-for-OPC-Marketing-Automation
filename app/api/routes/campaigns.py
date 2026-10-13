@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 from uuid import uuid4
 
@@ -27,11 +26,14 @@ async def generate_campaign_async(
     user: CurrentUserDep,
 ) -> dict[str, str]:
     task = container.task_store.create(user.id if user else None)
-    asyncio.create_task(
-        container.task_store.run(
-            task.id,
-            lambda: generate_campaign(payload, container, user),
-        )
+    # 走受控执行器而不是裸 asyncio.create_task()：
+    # 后者不保存引用（事件循环只持弱引用，任务可能执行中被 GC）、
+    # 没有并发上限、异常也只会变成一条「never retrieved」日志。
+    container.background.spawn(
+        f"campaign:{task.id}",
+        lambda: container.task_store.run(
+            task.id, lambda: generate_campaign(payload, container, user)
+        ),
     )
     return {"task_id": task.id, "status": task.status}
 
@@ -106,6 +108,7 @@ async def generate_campaign(
         steps=result.steps,
         final_assets=result.assets,
         score=result.review,
+        vision=result.vision,
         warnings=unmatched + safety_warnings + result.warnings,
         duration_ms=result.duration_ms,
         iteration_count=result.iteration_count,
@@ -159,6 +162,11 @@ async def export_campaign(campaign_id: str, container: ContainerDep, user: Curre
     if record is None:
         raise HTTPException(status_code=404, detail=f"未找到记录 {campaign_id}")
 
+    # 按 agent 名查，而不是硬编码下标：步骤顺序一旦调整，steps[1] 会静默取到
+    # 别的 Agent 的输出（原来只靠 len(steps) > 1 兜底，挡不住顺序变化）
+    copy_step = next((step for step in record.steps if step.agent == "copywriter"), None)
+    headline = copy_step.output.get("headline", "") if copy_step else ""
+
     lines = [
         f"# {record.request.product_name} 营销方案",
         "",
@@ -170,7 +178,7 @@ async def export_campaign(campaign_id: str, container: ContainerDep, user: Curre
         record.request.product_info,
         "",
         "## 核心文案",
-        f"- 标题：{record.steps[1].output.get('headline', '') if len(record.steps) > 1 else ''}",
+        f"- 标题：{headline}",
         "",
         "## 平台素材",
     ]
