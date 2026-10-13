@@ -37,7 +37,7 @@
 | models | `app/models/` | 数据契约、容错解析 | 不依赖任何其他业务层 |
 | clients | `app/clients/` | 调外部模型，只管 IO | 不做业务判断，不决定降级策略 |
 | agents | `app/agents/` | 单个 Agent 的语义与兜底 | 不互相 import |
-| pipeline | `app/pipeline/` | 编排顺序、素材合成 | 不含提示词与业务文案 |
+| pipeline | `app/pipeline/` | 编排顺序、素材合成、图文评审 | 不含提示词与业务文案 |
 | storage | `app/storage/` | 结果持久化 | 不认识 Agent 与 HTTP |
 | api | `app/api/` | HTTP 契约、参数策略 | 不写业务逻辑 |
 | main | `app/main.py` | 组装、生命周期 | — |
@@ -63,6 +63,7 @@ visioncrew/
 │   ├── models/
 │   │   ├── agents.py        五个 Agent 的输出契约  ← 多人协作最重要的文件
 │   │   ├── assets.py        ImageAsset / PlatformAsset
+│   │   ├── vision.py        图文评审契约（可读性 / 一致性）
 │   │   ├── campaign.py      请求、响应、摘要
 │   │   ├── context.py       Agent 之间的状态载体
 │   │   └── parsing.py       LLM 输出容错解析
@@ -76,11 +77,13 @@ visioncrew/
 │   │   └── optimizer.py     ┘
 │   ├── pipeline/
 │   │   ├── orchestrator.py  顺序执行 + 记录
-│   │   └── composer.py      素材合成（并发 + 逐平台降级）
+│   │   ├── composer.py      素材合成（并发 + 逐平台降级）
+│   │   └── vision_review.py 图文评审（OCR + 阈值判定，不调 LLM）
 │   ├── clients/
-│   │   ├── base.py          LLMClient / ImageClient 协议
+│   │   ├── base.py          LLMClient / ImageClient / OCRClient 协议
 │   │   ├── llm.py           OpenAI 兼容实现 + 演示实现
-│   │   ├── image.py         图像实现 + 演示实现
+│   │   ├── image.py         图像实现 + 演示实现 + PNG 占位图渲染
+│   │   ├── ocr.py           rapidocr 实现 + 不可用占位实现
 │   │   ├── http_retry.py    共享重试/退避
 │   │   └── factory.py       Provider 注册表
 │   ├── platforms/specs.py   平台规格注册表
@@ -88,7 +91,7 @@ visioncrew/
 │       ├── base.py          CampaignRepository 协议
 │       └── json_repo.py     JSON 实现（原子写）
 ├── static/                  原生前端
-├── tests/                   125 项测试
+├── tests/                   213 项测试
 ├── scripts/smoke_test.py    不依赖 pytest 的端到端检查
 └── docs/
     ├── ARCHITECTURE.md      本文
@@ -153,6 +156,31 @@ return "1024x1024"     # 未知平台被静默当成方图
 会让演示界面看起来像坏了。现在字数上限作为 `title_max_chars` **随素材下发**，
 由前端展示为 `标题 17/12 字（偏长）`，`warnings` 只保留真正的降级事件。
 
+### 6. 图文评审不做成 Agent
+
+`app/agents/reviewer.py` 的注释曾建议「新增一个 Agent 实现图片级评审」，实际
+实现刻意没那样做：`BaseAgent` 的契约是**拿 LLM 生成结构化输出**，而图文评审
+读像素、读 OCR 结果、按阈值判定，全程不碰模型。硬塞进去会得到一个不调 LLM 的
+Agent，白白浪费 `base.py` 的降级与容错解析机制，也会让「Agent 都要访问模型」
+这条心智失效。
+
+它因此落在 `pipeline/vision_review.py`，与 `AssetComposer` 平级——两者都是
+**确定性计算**：给定输入必然得到同一输出，可以放心写单元测试。
+
+顺序上它必须排在 `composer` **之后**（评的是成品图），而 LLM 评审 Agent 排在
+`composer` 之前（评的是文本方案）。这也是两套评分不合并的原因：来源不同，
+合并后「分数掉了」就无法归因。
+
+### 7. OCR 是可选依赖，缺了要如实说「没评」
+
+LLM 与图像都有远程实现可退化，**OCR 没有**：本机装了 rapidocr 才有。
+所以 `build_ocr_client` 在缺依赖时返回 `NullOCRClient`，评审据此产出
+`ocr="unavailable"` 的报告，而不是一堆 0 分——0 分会被读成「图片质量很差」，
+那是错误信息。
+
+同理，`unavailable`（这个后端做不了，例如输入是 SVG）与 `failed`（这次没读到，
+例如文件缺失）在 `OCRResult.status` 里是分开的两件事。
+
 ## 四、扩展点
 
 | 想做的事 | 改哪里 | 不用碰 |
@@ -160,6 +188,8 @@ return "1024x1024"     # 未知平台被静默当成方图
 | 加一个 Agent | 新建 `agents/xxx.py` + 编排器加一行 | 其他 Agent |
 | 加平台 | `platforms/specs.py` 加一行 | 任何判断逻辑 |
 | 换 LLM / 图像 Provider | `register_llm_provider(...)` + `.env` 切 provider | Agent、流水线 |
+| 换 OCR 后端 | `register_ocr_provider(...)` + `.env` 切 `OCR_BACKEND` | 评审逻辑、流水线 |
+| 调图文评审阈值 | `app/pipeline/vision_review.py` 的构造参数（由 `.env` 下发） | OCR 客户端 |
 | 换存储到 SQLite | 实现 `CampaignRepository` 三个方法，改 `bootstrap.py` | API、Agent |
 | 加接口 | `api/routes/` 新文件 + `router.py` include | 既有路由 |
 | 换前端框架 | 只要保持 API 契约（见 `test_api.py`） | 后端全部 |
@@ -231,14 +261,19 @@ class BrandAgent(BaseAgent[BrandOutput]):
 - 无健康信息 → `/api/health` 报告当前生效的 provider 与降级原因（不含密钥）
 
 **质量**
-- 无测试 → 125 项测试 + 独立冒烟脚本
+- 无测试 → 213 项测试 + 独立冒烟脚本
 - 字段名 `copy` 遮蔽 `BaseModel.copy` → 别名 `copy` + 字段名 `copy_text`（对外不变）
 
 ## 七、已知边界
 
-以下能力暂未纳入 V1.0 演示版：
+1. **图文评审依赖可选依赖**。OCR 用 rapidocr（见 `requirements-ocr.txt`），
+   未安装时 `vision` 会如实标记 `ocr="unavailable"`，流程照常但读不到字。
+2. **OCR 只判断客观项**。字够不够大、对比度够不够、关键文案在不在图上——
+   它不评价排版美观、配色协调这类主观质量。
+3. **图文评审结论尚未有专属前端展示**。目前借既有的 `warnings` 提示条透出，
+   `vision` 字段已在接口里，前端展示区块待下一轮。
+4. **异步执行不等于分布式队列**。任务状态在 SQLite 中持久化，但执行仍由单个应用进程承载。
+5. **真实模型质量与耗时**取决于所配置 Provider；Demo Mode 只用于流程演示。
 
-1. **图像质量评估仍是规则级**。OCR 可读性和图文一致性需要额外视觉模型或 OCR 能力。
-2. **无鉴权**。接口开放，仅适合本地或可信内网演示。
-3. **异步执行不等于分布式队列**。任务状态在 SQLite 中持久化，但执行仍由单个应用进程承载。
-4. **真实模型质量与耗时**取决于所配置 Provider；Demo Mode 只用于流程演示。
+> 用户鉴权已实现（`app/auth.py` + `/api/auth/*`，业务接口要求 Bearer Token），
+> 不再是边界项。
