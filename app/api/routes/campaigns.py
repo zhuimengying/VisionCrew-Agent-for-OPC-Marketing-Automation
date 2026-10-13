@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 from uuid import uuid4
 
@@ -27,11 +26,14 @@ async def generate_campaign_async(
     user: CurrentUserDep,
 ) -> dict[str, str]:
     task = container.task_store.create(user.id if user else None)
-    asyncio.create_task(
-        container.task_store.run(
-            task.id,
-            lambda: generate_campaign(payload, container, user),
-        )
+    # 走受控执行器而不是裸 asyncio.create_task()：
+    # 后者不保存引用（事件循环只持弱引用，任务可能执行中被 GC）、
+    # 没有并发上限、异常也只会变成一条「never retrieved」日志。
+    container.background.spawn(
+        f"campaign:{task.id}",
+        lambda: container.task_store.run(
+            task.id, lambda: generate_campaign(payload, container, user)
+        ),
     )
     return {"task_id": task.id, "status": task.status}
 

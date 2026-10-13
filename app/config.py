@@ -55,6 +55,9 @@ class Settings(BaseSettings):
     # ---- 运行参数 ----
     max_platforms: int = 4
     max_concurrent_images: int = 4
+    #: 异步生成任务的并发上限。每个任务都是一整条流水线（5 次 LLM +
+    #: N 次图像生成 + OCR），没有上限时连点几下就能打满线程池与外部配额。
+    max_concurrent_tasks: int = 2
     history_limit: int = 100
     task_retention_hours: int = 24
     auth_token_hours: int = 24

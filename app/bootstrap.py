@@ -21,6 +21,7 @@ from app.clients.base import ImageClient, LLMClient, OCRClient
 from app.clients.factory import build_image_client, build_llm_client, build_ocr_client
 from app.config import Settings
 from app.logging_setup import get_logger
+from app.pipeline.background import BackgroundRunner
 from app.pipeline.composer import AssetComposer
 from app.pipeline.orchestrator import CampaignOrchestrator
 from app.pipeline.vision_review import VisionReviewer
@@ -43,12 +44,16 @@ class AppContainer:
     image: ImageClient
     ocr: OCRClient
     orchestrator: CampaignOrchestrator
+    #: 异步生成任务的受控执行器（并发上限 + 强引用 + 异常观测）
+    background: BackgroundRunner
     repository: CampaignRepository
     task_store: TaskStore
     auth: AuthStore
 
     async def aclose(self) -> None:
         """释放资源。顺序与创建相反。"""
+        # 先收后台任务：它们还在用 orchestrator 与仓储，必须跑完或被取消
+        await self.background.aclose()
         await self.ocr.aclose()
         await self.image.aclose()
         await self.llm.aclose()
@@ -106,6 +111,7 @@ def build_container(settings: Settings) -> AppContainer:
         image=image,
         ocr=ocr,
         orchestrator=orchestrator,
+        background=BackgroundRunner(max_concurrent=settings.max_concurrent_tasks),
         repository=repository,
         task_store=TaskStore(settings.sqlite_path, settings.task_retention_hours),
         auth=AuthStore(settings.sqlite_path, settings.auth_token_hours),
