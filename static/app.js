@@ -31,6 +31,7 @@ let latestResultId = null;
 if (!accessToken) {
   window.location.replace("/login.html");
 }
+if (form) form.hidden = false;
 
 async function apiFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});

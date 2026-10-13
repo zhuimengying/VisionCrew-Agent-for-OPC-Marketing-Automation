@@ -15,10 +15,11 @@ body {
 
 .shell {
   display: grid;
-  grid-template-columns: minmax(320px, 420px) minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: minmax(0, 760px);
+  justify-content: center;
+  align-items: start;
   min-height: 100vh;
-  padding: 28px;
+  padding: 48px 24px;
 }
 
 .auth-shell {
@@ -58,7 +59,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: 24px;
-  padding: 28px;
+  width: 100%;
+  padding: 36px;
 }
 
 .output-panel {

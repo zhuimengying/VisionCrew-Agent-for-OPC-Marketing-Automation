@@ -356,7 +356,9 @@ class TestStaticAndRouting:
         result_script = (await client.get("/result.js")).text
         assert "index-output-panel" in page
         assert "result.html?id=" in script
+        assert "form.hidden = false" in script
         assert "JSON.stringify" not in result_script
+        assert ".shell {" in (await client.get("/styles.css")).text
 
     async def test_api_prefix_not_swallowed_by_static_mount(
         self,
