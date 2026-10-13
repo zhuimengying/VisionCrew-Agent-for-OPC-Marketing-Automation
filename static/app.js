@@ -125,6 +125,12 @@ function formPayload() {
     // `data.get()` 会返回 null，而 null 会被后端判为 422。
     brand_profile: {
       name: String(data.get("brand_name") || ""),
+      // 品牌色：非法值后端会忽略（parse_hex_color 返回 None），
+      // 所以这里不做校验，写错不会让整次生成失败。
+      colors: String(data.get("brand_colors") || "")
+        .split(",").map((item) => item.trim()).filter(Boolean),
+      preferred_words: String(data.get("preferred_words") || "")
+        .split(",").map((item) => item.trim()).filter(Boolean),
       forbidden_words: String(data.get("forbidden_words") || "")
         .split(",").map((item) => item.trim()).filter(Boolean),
       default_cta: String(data.get("default_cta") || ""),

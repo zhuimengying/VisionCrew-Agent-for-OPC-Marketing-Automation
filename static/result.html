@@ -14,12 +14,29 @@
           <a class="secondary-button auth-link" href="/">返回工作台</a>
         </div>
         <div id="result-status" class="muted">加载中</div>
-        <div id="warnings" class="warnings"></div>
-        <div id="score" class="score-box"></div>
-        <div id="iterations" class="iterations"></div>
         <div id="actions" class="result-actions"></div>
-        <div id="steps" class="steps"></div>
-        <div id="assets" class="assets"></div>
+
+        <!-- 三块评分概览：文本方案 / 图文评审 / 品牌一致性 -->
+        <div id="summary" class="summary-grid"></div>
+        <p id="iterations" class="muted"></p>
+
+        <!-- 交付物优先：用户要的就是各平台的成品素材 -->
+        <section class="result-section">
+          <h2>平台素材</h2>
+          <div id="assets" class="assets"></div>
+        </section>
+
+        <div id="warnings" class="warnings"></div>
+
+        <!--
+          中间产物默认折叠。里面是 5 个 Agent 的原始输出（英文字段名、
+          image_prompt / negative_prompt 这类只有做模型的人才看得懂的东西），
+          对营销用户是纯噪音；但对排查问题和答辩讲解很有用，所以保留、收起。
+        -->
+        <details class="process-block">
+          <summary>生成过程（五个 Agent 的产出，供排查与讲解）</summary>
+          <div id="steps" class="steps"></div>
+        </details>
       </section>
     </main>
     <script src="/result.js"></script>
