@@ -100,7 +100,10 @@ def _build_rapidocr(settings: Settings, http: httpx.AsyncClient) -> OCRClient:
 register_llm_provider("openai_compatible", _build_openai_compatible_llm)
 register_llm_provider("demo", lambda settings, http: DemoLLMClient("provider=demo"))
 register_image_provider("openai_compatible", _build_openai_compatible_image)
-register_image_provider("demo", lambda settings, http: DemoImageClient("provider=demo"))
+register_image_provider(
+    "demo",
+    lambda settings, http: DemoImageClient("provider=demo", images_dir=settings.images_dir),
+)
 register_ocr_provider("rapidocr", _build_rapidocr)
 register_ocr_provider("none", lambda settings, http: NullOCRClient("显式指定 ocr_backend=none"))
 
@@ -132,10 +135,10 @@ def build_llm_client(settings: Settings, http: httpx.AsyncClient) -> LLMClient:
 def build_image_client(settings: Settings, http: httpx.AsyncClient) -> ImageClient:
     """按配置构造图像客户端；条件不足时降级为内置占位图。"""
     if settings.image_provider == "demo":
-        return DemoImageClient("显式指定 demo provider")
+        return DemoImageClient("显式指定 demo provider", images_dir=settings.images_dir)
     if not settings.image_enabled:
         reason = "DEMO_MODE=true" if settings.demo_mode else "未配置完整图像接口参数"
-        return DemoImageClient(reason)
+        return DemoImageClient(reason, images_dir=settings.images_dir)
 
     builder = _IMAGE_BUILDERS.get(settings.image_provider)
     if builder is None:

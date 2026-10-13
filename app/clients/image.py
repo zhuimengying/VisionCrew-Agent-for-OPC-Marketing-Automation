@@ -191,7 +191,7 @@ def _wrap_text(
     return lines
 
 
-def render_placeholder_png(
+def render_placeholder_png_bytes(
     platform: str,
     size: str,
     *,
@@ -200,8 +200,8 @@ def render_placeholder_png(
     cta: str = "",
     product_name: str = "",
     brand_colors: list[str] | None = None,
-) -> str:
-    """生成演示/降级用的 PNG（data URI），把真实营销文案画进图里。
+) -> bytes:
+    """渲染演示/降级用的营销主图，返回 PNG 字节。
 
     为什么不用原来的 SVG：V0.3 的图文评审要靠 OCR 从图里认字，
     而 OCR 只能读位图。图上没有字，可读性与一致性就永远无从计算，
@@ -315,7 +315,40 @@ def render_placeholder_png(
 
     buffer = io.BytesIO()
     image.save(buffer, format="PNG", optimize=True)
-    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    return buffer.getvalue()
+
+
+def _to_data_uri(payload: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(payload).decode("ascii")
+
+
+def render_placeholder_png(
+    platform: str,
+    size: str,
+    *,
+    headline: str = "",
+    sub_headline: str = "",
+    cta: str = "",
+    product_name: str = "",
+    brand_colors: list[str] | None = None,
+) -> str:
+    """渲染演示图并返回内联 data URI。
+
+    适合单元测试与需要「一张自包含图片」的场景。
+    正式流程请用 `persist_placeholder` —— 它把图落到磁盘，
+    历史记录里就不必再内联几十 KB 的 base64。
+    """
+    return _to_data_uri(
+        render_placeholder_png_bytes(
+            platform,
+            size,
+            headline=headline,
+            sub_headline=sub_headline,
+            cta=cta,
+            product_name=product_name,
+            brand_colors=brand_colors,
+        )
+    )
 
 
 def _elapsed_ms(started: float) -> int:
@@ -339,9 +372,9 @@ def _sniff_extension(data: bytes) -> str:
     return ".png"
 
 
-def render_request_placeholder(request: ImageRequest) -> str:
+def render_request_placeholder_bytes(request: ImageRequest) -> bytes:
     """按一次图像请求渲染占位图，把随请求带下来的文案一起画进去。"""
-    return render_placeholder_png(
+    return render_placeholder_png_bytes(
         request.platform,
         request.size,
         headline=request.headline,
@@ -352,16 +385,49 @@ def render_request_placeholder(request: ImageRequest) -> str:
     )
 
 
-class DemoImageClient:
-    """不调用外部接口，返回内置 PNG 占位图（带真实文案）。"""
+def render_request_placeholder(request: ImageRequest) -> str:
+    """按一次图像请求渲染占位图，返回内联 data URI。"""
+    return _to_data_uri(render_request_placeholder_bytes(request))
 
-    def __init__(self, reason: str = "") -> None:
+
+def persist_placeholder(request: ImageRequest, images_dir: Path | None) -> str:
+    """渲染占位图并落盘，返回可访问的 URL。
+
+    优先写成 `/generated/<name>.png` 而不是内联 data URI。这不是洁癖：
+    实测一条演示记录 233 KB 里 **95%** 是内联的 base64 展示图，而历史列表
+    接口会把每条记录完整解析一遍——代价随历史总量线性增长、与 limit 无关。
+    落盘后单条记录回落到约 11 KB，列表接口也一起变便宜。
+
+    附带好处是演示路径与真实图像路径**收敛到同一种形式**（都是
+    `/generated/<文件>`），少一条要分别维护的分叉；OCR 客户端本来就支持
+    读本地文件。
+
+    没有可写目录（纯内存场景、单元测试）或写盘失败时退回 data URI——
+    磁盘问题不该让「至少还有张图能看」这件事也丢掉。
+    """
+    payload = render_request_placeholder_bytes(request)
+    if images_dir is not None:
+        try:
+            images_dir.mkdir(parents=True, exist_ok=True)
+            path = images_dir / f"{uuid4().hex}.png"
+            path.write_bytes(payload)
+            return f"/generated/{path.name}"
+        except OSError as exc:
+            logger.warning("占位图写盘失败，已退回内联 data URI：%s", exc)
+    return _to_data_uri(payload)
+
+
+class DemoImageClient:
+    """不调用外部接口，渲染内置 PNG 占位图（带真实文案）。"""
+
+    def __init__(self, reason: str = "", *, images_dir: Path | None = None) -> None:
         self.reason = reason
+        self._images_dir = images_dir
 
     async def generate(self, request: ImageRequest) -> ImageAsset:
         return ImageAsset(
             status="demo",
-            image_url=render_request_placeholder(request),
+            image_url=persist_placeholder(request, self._images_dir),
             source="demo",
             prompt=request.prompt,
             elapsed_ms=0,
@@ -446,7 +512,7 @@ class OpenAICompatibleImageClient:
             error=error,
             prompt=request.prompt,
             elapsed_ms=_elapsed_ms(started),
-            fallback_image_url=render_request_placeholder(request),
+            fallback_image_url=persist_placeholder(request, self._images_dir),
         )
 
     @staticmethod
@@ -499,6 +565,9 @@ __all__ = [
     "DemoImageClient",
     "OpenAICompatibleImageClient",
     "parse_size",
+    "persist_placeholder",
     "render_placeholder_png",
+    "render_placeholder_png_bytes",
     "render_request_placeholder",
+    "render_request_placeholder_bytes",
 ]

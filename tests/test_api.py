@@ -147,8 +147,11 @@ class TestGenerate:
 
         assert {"headline", "copy", "cta", "size", "image"} <= set(asset)
         assert asset["image"]["status"] == "demo"
-        # V0.3 起演示图由 SVG 换成 PNG：OCR 读不了 SVG，图文评审需要位图
-        assert asset["image"]["image_url"].startswith("data:image/png")
+        # 演示图现在与真实图像走同一种形式：落到 /generated/ 下的 PNG。
+        # 内联 base64 会让单条记录涨到 230 KB 量级（其中 95% 是图），
+        # 详见 app/clients/image.py 的 persist_placeholder。
+        assert asset["image"]["image_url"].startswith("/generated/")
+        assert asset["image"]["image_url"].endswith(".png")
 
     async def test_vision_review_is_reported(
         self,

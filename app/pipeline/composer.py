@@ -71,6 +71,9 @@ class AssetComposer:
             async with self._semaphore:
                 image = await self._image.generate(request)
         except Exception as exc:  # 图像客户端约定不抛异常，这里是第三层保险
+            # 这条路径「本不该发生」（客户端契约是不抛异常），所以这里用内联
+            # data URI 而不是落盘：Composer 不该为此承担文件系统依赖。
+            # 正常路径的落盘由图像客户端自己负责，见 persist_placeholder。
             self._logger.error("平台 %s 图像生成调用异常：%s", item.display_name, exc)
             image = ImageAsset(
                 status="failed",

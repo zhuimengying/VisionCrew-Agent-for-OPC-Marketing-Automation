@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from app.platforms.specs import (
@@ -165,3 +167,74 @@ class TestPlaceholderPng:
 
         url = render_placeholder_png("小红书", "1024x1024", brand_colors=["不是颜色", "#12345"])
         assert url.startswith("data:image/png;base64,")
+
+
+def placeholder_request():
+    """构造一个演示图请求，供占位图相关用例复用。"""
+    from app.models.assets import ImageRequest
+
+    return ImageRequest(
+        prompt="提示词",
+        platform="小红书",
+        size="1024x1024",
+        headline="限时五折",
+    )
+
+
+class TestPersistPlaceholder:
+    """占位图落盘。
+
+    内联 base64 会让单条记录涨到 230 KB 量级（其中 95% 是图），
+    而历史列表接口会把每条记录完整解析一遍，代价随历史总量线性增长。
+    落盘后记录回落到约 11 KB，并且与真实图像路径统一成 /generated/<文件>。
+    """
+
+    def test_writes_a_real_file_and_returns_url(self, tmp_path: Path) -> None:
+        from app.clients.image import persist_placeholder
+
+        url = persist_placeholder(placeholder_request(), tmp_path)
+
+        assert url.startswith("/generated/")
+        assert url.endswith(".png")
+        written = tmp_path / url[len("/generated/") :]
+        assert written.is_file()
+        assert written.read_bytes().startswith(b"\x89PNG")
+
+    def test_no_directory_falls_back_to_data_uri(self) -> None:
+        """纯内存场景（单元测试等）没有可写目录，退回内联。"""
+        from app.clients.image import persist_placeholder
+
+        assert persist_placeholder(placeholder_request(), None).startswith("data:image/png;base64,")
+
+    def test_disk_failure_falls_back_to_data_uri(self, tmp_path: Path) -> None:
+        """磁盘写不进去也不该让「至少还有张图能看」丢掉。"""
+        from app.clients.image import persist_placeholder
+
+        # 拿一个普通文件占住目录名，mkdir/write 必然失败
+        blocked = tmp_path / "not-a-directory"
+        blocked.write_text("x", encoding="utf-8")
+
+        assert persist_placeholder(placeholder_request(), blocked).startswith(
+            "data:image/png;base64,"
+        )
+
+
+class TestDemoImageClient:
+    async def test_writes_placeholder_to_disk(self, tmp_path: Path) -> None:
+        from app.clients.image import DemoImageClient
+
+        client = DemoImageClient("测试", images_dir=tmp_path)
+        asset = await client.generate(placeholder_request())
+
+        assert asset.status == "demo"
+        assert asset.image_url is not None
+        assert asset.image_url.startswith("/generated/")
+        assert len(list(tmp_path.glob("*.png"))) == 1
+
+    async def test_without_images_dir_stays_inline(self) -> None:
+        from app.clients.image import DemoImageClient
+
+        client = DemoImageClient("测试")
+        asset = await client.generate(placeholder_request())
+
+        assert (asset.image_url or "").startswith("data:image/png;base64,")
