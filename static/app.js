@@ -24,6 +24,8 @@ const actionsEl = document.querySelector("#actions");
 const historyEl = document.querySelector("#history");
 const refreshHistoryButton = document.querySelector("#refresh-history");
 const asyncButton = document.querySelector("#async-generate");
+const logoutButton = document.querySelector("#logout-button");
+const accountName = document.querySelector("#account-name");
 const TOKEN_KEY = "visioncrew_access_token";
 let accessToken = localStorage.getItem(TOKEN_KEY);
 let latestResultId = null;
@@ -32,6 +34,12 @@ if (!accessToken) {
   window.location.replace("/login.html");
 }
 if (form) form.hidden = false;
+if (logoutButton) {
+  logoutButton.addEventListener("click", () => {
+    localStorage.removeItem(TOKEN_KEY);
+    window.location.replace("/login.html");
+  });
+}
 
 async function apiFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});
@@ -42,6 +50,11 @@ async function apiFetch(url, options = {}) {
     window.location.replace("/login.html");
   }
   return response;
+}
+
+if (accountName) {
+  apiFetch("/api/auth/me").then((response) => response.ok ? response.json() : null)
+    .then((user) => { if (user) accountName.textContent = `当前账号：${user.username}`; });
 }
 
 const IMAGE_STATUS_LABEL = {

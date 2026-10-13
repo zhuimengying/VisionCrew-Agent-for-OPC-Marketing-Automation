@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>个人中心 · 创视 Agent</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="profile-shell">
+      <section class="panel profile-card">
+        <div class="output-header">
+          <div><p class="eyebrow">Account Center</p><h1>个人中心</h1></div>
+          <a class="secondary-button auth-link" href="/">返回工作台</a>
+        </div>
+        <div id="profile-user" class="profile-user">加载中</div>
+        <div class="profile-actions">
+          <button id="logout-button" type="button">退出并切换账号</button>
+        </div>
+        <section class="history-section">
+          <div class="card-header"><h2>我的历史记录</h2><button id="refresh-history" class="secondary-button" type="button">刷新</button></div>
+          <div id="profile-history" class="history-list"></div>
+        </section>
+      </section>
+    </main>
+    <script src="/profile.js"></script>
+  </body>
+</html>

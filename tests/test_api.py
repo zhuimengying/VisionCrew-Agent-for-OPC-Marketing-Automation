@@ -322,7 +322,7 @@ class TestStaticAndRouting:
         assert response.status_code == 200
         assert "创视 Agent" in response.text
 
-    @pytest.mark.parametrize("asset", ["/styles.css", "/app.js", "/result.html", "/result.js"])
+    @pytest.mark.parametrize("asset", ["/styles.css", "/app.js", "/result.html", "/result.js", "/profile.html", "/profile.js"])
     async def test_serves_assets(self, client: httpx.AsyncClient, asset: str) -> None:
         assert (await client.get(asset)).status_code == 200
 
@@ -359,6 +359,16 @@ class TestStaticAndRouting:
         assert "form.hidden = false" in script
         assert "JSON.stringify" not in result_script
         assert ".shell {" in (await client.get("/styles.css")).text
+
+    async def test_frontend_exposes_profile_and_logout(self, client: httpx.AsyncClient) -> None:
+        page = (await client.get("/")).text
+        profile = (await client.get("/profile.html")).text
+        profile_script = (await client.get("/profile.js")).text
+        assert "/profile.html" in page
+        assert "退出/切换账号" in page
+        assert "我的历史记录" in profile
+        assert "/api/auth/me" in profile_script
+        assert "localStorage.removeItem" in profile_script
 
     async def test_api_prefix_not_swallowed_by_static_mount(
         self,
