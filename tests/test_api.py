@@ -374,6 +374,48 @@ class TestHistory:
         assert sample_payload["product_name"] in response.text
         assert "小红书" in response.text
 
+    async def test_export_finds_headline_by_agent_name(
+        self,
+        client: httpx.AsyncClient,
+        app,
+        sample_payload: dict[str, object],
+    ) -> None:
+        """回归：导出曾硬编码 `steps[1]`。
+
+        步骤顺序一旦调整（或某个 Agent 被插到前面），`steps[1]` 就会静默取到
+        别的 Agent 的输出，导出的「核心文案」标题直接是错的 —— 而且不会报错。
+        """
+        from datetime import datetime
+
+        from app.models.campaign import AgentStep, CampaignRequest, CampaignResponse
+
+        token = client.headers["Authorization"].removeprefix("Bearer ")
+        user = app.state.container.auth.resolve(token)
+        assert user is not None
+
+        record = CampaignResponse(
+            id="33333333-3333-3333-3333-333333333333",
+            owner_id=user.id,
+            created_at=datetime(2026, 1, 1),
+            request=CampaignRequest(**sample_payload),
+            steps=[
+                # 故意把文案 Agent 放在下标 2 而不是 1
+                AgentStep(agent="strategy", title="策划 Agent", output={}),
+                AgentStep(agent="visual", title="视觉 Agent", output={}),
+                AgentStep(
+                    agent="copywriter",
+                    title="文案 Agent",
+                    output={"headline": "按名字应该找到的标题"},
+                ),
+            ],
+        )
+        app.state.container.repository.save(record)
+
+        response = await client.get(f"/api/campaigns/{record.id}/export")
+
+        assert response.status_code == 200
+        assert "按名字应该找到的标题" in response.text
+
     async def test_unknown_id_returns_404(self, client: httpx.AsyncClient) -> None:
         response = await client.get("/api/campaigns/00000000-0000-0000-0000-000000000000")
         assert response.status_code == 404

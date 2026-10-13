@@ -162,6 +162,11 @@ async def export_campaign(campaign_id: str, container: ContainerDep, user: Curre
     if record is None:
         raise HTTPException(status_code=404, detail=f"未找到记录 {campaign_id}")
 
+    # 按 agent 名查，而不是硬编码下标：步骤顺序一旦调整，steps[1] 会静默取到
+    # 别的 Agent 的输出（原来只靠 len(steps) > 1 兜底，挡不住顺序变化）
+    copy_step = next((step for step in record.steps if step.agent == "copywriter"), None)
+    headline = copy_step.output.get("headline", "") if copy_step else ""
+
     lines = [
         f"# {record.request.product_name} 营销方案",
         "",
@@ -173,7 +178,7 @@ async def export_campaign(campaign_id: str, container: ContainerDep, user: Curre
         record.request.product_info,
         "",
         "## 核心文案",
-        f"- 标题：{record.steps[1].output.get('headline', '') if len(record.steps) > 1 else ''}",
+        f"- 标题：{headline}",
         "",
         "## 平台素材",
     ]
