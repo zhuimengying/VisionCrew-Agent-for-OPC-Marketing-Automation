@@ -99,12 +99,51 @@ function clearError() {
   if (errorEl) errorEl.replaceChildren();
 }
 
-/** 把接口返回的错误体压成一行可读文本。 */
+/** 请求字段的中文名，用于把后端校验错误翻成人话。 */
+const REQUEST_FIELD_LABELS = {
+  product_name: "产品名称",
+  product_info: "产品信息",
+  target_audience: "目标人群",
+  brand_tone: "品牌调性",
+  platforms: "投放平台",
+  goal: "营销目标",
+  brand_profile: "品牌档案",
+};
+
+/** 把一条 pydantic 校验错误转成人话。 */
+function describeValidationError(item) {
+  const path = Array.isArray(item?.loc) ? item.loc : [];
+  const field = String(path[path.length - 1] ?? "");
+  const label = REQUEST_FIELD_LABELS[field] ?? field;
+  const msg = String(item?.msg ?? "格式不正确");
+  const lower = msg.toLowerCase();
+
+  if (lower.includes("field required")) return `缺少必填项：${label}`;
+  if (lower.includes("at least 1")) return `${label} 至少要填 1 项`;
+  if (lower.includes("at least")) return `${label} 太短`;
+  if (lower.includes("at most")) return `${label} 太长`;
+  return `${label}：${msg}`;
+}
+
+/** 把接口返回的错误体压成一行可读文本。
+ *
+ * 后端的 422 有两种形状，都要处理：
+ *
+ * - 路由里主动抛的 HTTPException → `{"detail": "中文说明"}`
+ * - pydantic 校验失败 → `{"detail": [{loc, msg, type}, ...]}`（**英文**）
+ *
+ * 只认第一种的话，用户少填一个字段就会看到一整段
+ * `[{"type":"missing","loc":["body","product_info"],"msg":"Field required"...}]`
+ * —— 既看不懂，也看不出该改哪里。
+ */
 async function readError(response) {
   const text = await response.text();
   try {
-    const body = JSON.parse(text);
-    if (body && typeof body.detail === "string") return body.detail;
+    const detail = JSON.parse(text)?.detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      return detail.map(describeValidationError).join("；");
+    }
   } catch {
     /* 不是 JSON 就原样用 */
   }
