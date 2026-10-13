@@ -14,23 +14,28 @@
    放在进程启动时会让 /api/health 变慢，所以推迟到第一次真正识别。
 2. **推理走线程池**。OCR 是同步且 CPU 密集的，直接在事件循环里调用会
    阻塞住整个服务（包括其他请求的流式响应）。
+
+图片读取与解码在 `clients/image_source.py`，与品牌色校验共用一份 ——
+那里的路径处理是安全敏感的，不该有两份实现。
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
-import binascii
 import importlib.util
 import threading
 import time
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote_to_bytes
 
 import httpx
 import numpy as np
 
+from app.clients.image_source import (
+    UnsupportedImage,
+    decode_raster,
+    load_image_bytes,
+)
 from app.logging_setup import get_logger
 from app.models.vision import OCRRequest, OCRResult, TextRegion
 
@@ -43,8 +48,8 @@ _DARK_PERCENTILE = 10.0
 _LIGHT_PERCENTILE = 90.0
 
 
-class _UnsupportedImage(Exception):
-    """图片格式不是位图（例如 SVG），无法做像素级识别。"""
+class _EngineUnavailable(Exception):
+    """OCR 引擎不可用（未安装或导入失败）。"""
 
 
 class _EngineUnavailable(Exception):
@@ -204,8 +209,12 @@ class RapidOCRClient:
     async def extract(self, request: OCRRequest) -> OCRResult:
         started = time.perf_counter()
         try:
-            data = await self._load(request.image_url)
-        except _UnsupportedImage as exc:
+            data = await load_image_bytes(
+                request.image_url,
+                images_dir=self._images_dir,
+                http=self._http,
+            )
+        except UnsupportedImage as exc:
             return self._failure("unavailable", str(exc), started)
         except Exception as exc:  # noqa: BLE001 - 读取失败一律降级，不冒泡
             logger.warning("读取图片失败（%s）：%s", request.platform, exc)
@@ -262,35 +271,10 @@ class RapidOCRClient:
     def _recognize(self, data: bytes) -> list[TextRegion]:
         """在工作线程里执行识别（同步、CPU 密集）。"""
         engine = self._ensure_engine()
-        image = _decode_raster(data)
+        image = decode_raster(data)
         result = engine(image)
         regions = _to_regions(result, image)
         return [item for item in regions if item.confidence >= self._min_confidence]
-
-    async def _load(self, image_url: str) -> bytes:
-        """把各种形式的图片地址统一读成字节。"""
-        value = (image_url or "").strip()
-        if not value:
-            raise _UnsupportedImage("图片地址为空，无法识别")
-
-        if value.startswith("data:"):
-            return _decode_data_uri(value)
-
-        if value.startswith(("http://", "https://")):
-            response = await self._http.get(value, timeout=30.0)
-            response.raise_for_status()
-            return response.content
-
-        # 本地生成图：/generated/<文件名>，只取文件名，防止路径穿越
-        name = Path(value).name
-        if not name:
-            raise _UnsupportedImage(f"无法识别的图片地址：{value[:80]}")
-        path = self._images_dir / name
-        if not path.is_file():
-            # 文件缺失是「这次读不到」，不是「这个后端做不了」，
-            # 所以交给通用异常分支记成 failed，而不是 unavailable。
-            raise FileNotFoundError(f"本地图片不存在：{name}")
-        return path.read_bytes()
 
 
 def _quiet_rapidocr_logs() -> None:
@@ -301,37 +285,6 @@ def _quiet_rapidocr_logs() -> None:
         logging.getLogger("RapidOCR").setLevel(logging.WARNING)
     except Exception:  # noqa: BLE001 - 日志降噪失败不值得影响识别
         pass
-
-
-def _decode_data_uri(value: str) -> bytes:
-    """解析 data URI。只有位图能被识别，SVG 明确拒绝而不是读出垃圾。"""
-    header, _, payload = value.partition(",")
-    if not payload:
-        raise _UnsupportedImage("data URI 内容为空")
-    lowered = header.lower()
-    if "svg" in lowered:
-        raise _UnsupportedImage("SVG 不是位图，无法做像素级文字识别")
-
-    if "base64" in lowered:
-        try:
-            return base64.b64decode(payload, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise _UnsupportedImage(f"data URI base64 解码失败：{exc}") from exc
-    return unquote_to_bytes(payload)
-
-
-def _decode_raster(data: bytes) -> np.ndarray:
-    """把图片字节解码成 RGB 数组。"""
-    from io import BytesIO
-
-    from PIL import Image, UnidentifiedImageError
-
-    try:
-        with Image.open(BytesIO(data)) as handle:
-            rgb = handle.convert("RGB")
-            return np.asarray(rgb, dtype=np.uint8)
-    except UnidentifiedImageError as exc:
-        raise _UnsupportedImage(f"无法解码的图片格式：{exc}") from exc
 
 
 class NullOCRClient:

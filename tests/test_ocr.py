@@ -19,13 +19,15 @@ import httpx
 import numpy as np
 import pytest
 
+from app.clients.image_source import (
+    UnsupportedImage,
+    decode_data_uri,
+    decode_raster,
+)
 from app.clients.ocr import (
     NullOCRClient,
     RapidOCRClient,
-    _decode_data_uri,
-    _decode_raster,
     _to_regions,
-    _UnsupportedImage,
     contrast_ratio,
     relative_luminance,
 )
@@ -197,27 +199,27 @@ class TestDecodeDataUri:
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/"
             "q842iQAAAABJRU5ErkJggg=="
         )
-        data = _decode_data_uri(f"data:image/png;base64,{payload}")
+        data = decode_data_uri(f"data:image/png;base64,{payload}")
         assert data.startswith(b"\x89PNG")
 
     def test_rejects_svg_explicitly(self) -> None:
         """SVG 不是位图。要明确拒绝，而不是把标记文本当像素去读。"""
-        with pytest.raises(_UnsupportedImage, match="SVG"):
-            _decode_data_uri("data:image/svg+xml,%3Csvg%3E%3C/svg%3E")
+        with pytest.raises(UnsupportedImage, match="SVG"):
+            decode_data_uri("data:image/svg+xml,%3Csvg%3E%3C/svg%3E")
 
     def test_rejects_empty_payload(self) -> None:
-        with pytest.raises(_UnsupportedImage):
-            _decode_data_uri("data:image/png;base64,")
+        with pytest.raises(UnsupportedImage):
+            decode_data_uri("data:image/png;base64,")
 
     def test_rejects_broken_base64(self) -> None:
-        with pytest.raises(_UnsupportedImage):
-            _decode_data_uri("data:image/png;base64,!!!不是 base64!!!")
+        with pytest.raises(UnsupportedImage):
+            decode_data_uri("data:image/png;base64,!!!不是 base64!!!")
 
 
 class TestDecodeRaster:
     def test_garbage_is_rejected(self) -> None:
-        with pytest.raises(_UnsupportedImage):
-            _decode_raster(b"this is definitely not an image")
+        with pytest.raises(UnsupportedImage):
+            decode_raster(b"this is definitely not an image")
 
     def test_png_round_trips_to_rgb_array(self) -> None:
         from app.clients.image import render_placeholder_png
@@ -225,7 +227,7 @@ class TestDecodeRaster:
         url = render_placeholder_png("小红书", "320x240")
         import base64
 
-        array = _decode_raster(base64.b64decode(url.split(",", 1)[1]))
+        array = decode_raster(base64.b64decode(url.split(",", 1)[1]))
         assert array.shape == (240, 320, 3)
 
 
