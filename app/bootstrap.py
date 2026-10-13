@@ -17,12 +17,13 @@ from app.agents.optimizer import OptimizerAgent
 from app.agents.reviewer import ReviewerAgent
 from app.agents.strategy import StrategyAgent
 from app.agents.visual import VisualAgent
-from app.clients.base import ImageClient, LLMClient
-from app.clients.factory import build_image_client, build_llm_client
+from app.clients.base import ImageClient, LLMClient, OCRClient
+from app.clients.factory import build_image_client, build_llm_client, build_ocr_client
 from app.config import Settings
 from app.logging_setup import get_logger
 from app.pipeline.composer import AssetComposer
 from app.pipeline.orchestrator import CampaignOrchestrator
+from app.pipeline.vision_review import VisionReviewer
 from app.storage.base import CampaignRepository
 from app.storage.json_repo import JsonCampaignRepository
 from app.storage.sqlite_repo import SqliteCampaignRepository
@@ -40,6 +41,7 @@ class AppContainer:
     http: httpx.AsyncClient
     llm: LLMClient
     image: ImageClient
+    ocr: OCRClient
     orchestrator: CampaignOrchestrator
     repository: CampaignRepository
     task_store: TaskStore
@@ -47,6 +49,7 @@ class AppContainer:
 
     async def aclose(self) -> None:
         """释放资源。顺序与创建相反。"""
+        await self.ocr.aclose()
         await self.image.aclose()
         await self.llm.aclose()
         await self.http.aclose()
@@ -61,11 +64,14 @@ def build_container(settings: Settings) -> AppContainer:
 
     llm = build_llm_client(settings, http)
     image = build_image_client(settings, http)
+    ocr = build_ocr_client(settings, http)
 
     logger.info(
-        "模型层就绪：LLM=%s，Image=%s",
+        "模型层就绪：LLM=%s，Image=%s，OCR=%s（available=%s）",
         type(llm).__name__,
         type(image).__name__,
+        type(ocr).__name__,
+        ocr.available,
     )
 
     orchestrator = CampaignOrchestrator(
@@ -75,6 +81,14 @@ def build_container(settings: Settings) -> AppContainer:
         reviewer=ReviewerAgent(llm),
         optimizer=OptimizerAgent(llm),
         composer=AssetComposer(image, max_concurrent=settings.max_concurrent_images),
+        vision_reviewer=VisionReviewer(
+            ocr,
+            enabled=settings.vision_review_enabled,
+            min_font_ratio=settings.readability_min_font_ratio,
+            min_contrast=settings.readability_min_contrast,
+            match_threshold=settings.consistency_match_threshold,
+            max_concurrent=settings.max_concurrent_images,
+        ),
         optimization_enabled=settings.optimization_enabled,
         optimization_score_threshold=settings.optimization_score_threshold,
         optimization_max_iterations=settings.optimization_max_iterations,
@@ -90,6 +104,7 @@ def build_container(settings: Settings) -> AppContainer:
         http=http,
         llm=llm,
         image=image,
+        ocr=ocr,
         orchestrator=orchestrator,
         repository=repository,
         task_store=TaskStore(settings.sqlite_path, settings.task_retention_hours),

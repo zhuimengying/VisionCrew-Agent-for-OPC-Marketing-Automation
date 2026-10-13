@@ -106,6 +106,7 @@ async def generate_campaign(
         steps=result.steps,
         final_assets=result.assets,
         score=result.review,
+        vision=result.vision,
         warnings=unmatched + safety_warnings + result.warnings,
         duration_ms=result.duration_ms,
         iteration_count=result.iteration_count,

@@ -9,8 +9,8 @@
 
 然后设 `LLM_PROVIDER=custom` 即可，不必修改任何既有代码。
 
-选择逻辑集中在 `build_*` 里，业务代码只依赖 `LLMClient` / `ImageClient`
-这两个协议，不知道具体实现是谁。
+选择逻辑集中在 `build_*` 里，业务代码只依赖 `LLMClient` / `ImageClient` /
+`OCRClient` 这几个协议，不知道具体实现是谁。
 """
 
 from __future__ import annotations
@@ -19,17 +19,23 @@ from typing import Callable
 
 import httpx
 
-from app.clients.base import ImageClient, LLMClient
+from app.clients.base import ImageClient, LLMClient, OCRClient
 from app.clients.image import DemoImageClient, OpenAICompatibleImageClient
 from app.clients.llm import DemoLLMClient, OpenAICompatibleLLMClient
+from app.clients.ocr import NullOCRClient, RapidOCRClient
 from app.config import Settings
 from app.errors import ConfigurationError
 
 LLMBuilder = Callable[[Settings, httpx.AsyncClient], LLMClient]
 ImageBuilder = Callable[[Settings, httpx.AsyncClient], ImageClient]
+OCRBuilder = Callable[[Settings, httpx.AsyncClient], OCRClient]
+
+#: 没装 OCR 依赖时的统一提示，避免三处各写一遍
+_MISSING_OCR_HINT = "未安装 rapidocr，无法做图文评审（pip install rapidocr）"
 
 _LLM_BUILDERS: dict[str, LLMBuilder] = {}
 _IMAGE_BUILDERS: dict[str, ImageBuilder] = {}
+_OCR_BUILDERS: dict[str, OCRBuilder] = {}
 
 
 def register_llm_provider(name: str, builder: LLMBuilder) -> None:
@@ -40,12 +46,20 @@ def register_image_provider(name: str, builder: ImageBuilder) -> None:
     _IMAGE_BUILDERS[name] = builder
 
 
+def register_ocr_provider(name: str, builder: OCRBuilder) -> None:
+    _OCR_BUILDERS[name] = builder
+
+
 def available_llm_providers() -> list[str]:
     return sorted(_LLM_BUILDERS)
 
 
 def available_image_providers() -> list[str]:
     return sorted(_IMAGE_BUILDERS)
+
+
+def available_ocr_providers() -> list[str]:
+    return sorted(_OCR_BUILDERS)
 
 
 # ----------------------------------------------------------------------
@@ -75,10 +89,20 @@ def _build_openai_compatible_image(settings: Settings, http: httpx.AsyncClient) 
     )
 
 
+def _build_rapidocr(settings: Settings, http: httpx.AsyncClient) -> OCRClient:
+    return RapidOCRClient(
+        http=http,
+        images_dir=settings.images_dir,
+        min_confidence=settings.ocr_min_confidence,
+    )
+
+
 register_llm_provider("openai_compatible", _build_openai_compatible_llm)
 register_llm_provider("demo", lambda settings, http: DemoLLMClient("provider=demo"))
 register_image_provider("openai_compatible", _build_openai_compatible_image)
 register_image_provider("demo", lambda settings, http: DemoImageClient("provider=demo"))
+register_ocr_provider("rapidocr", _build_rapidocr)
+register_ocr_provider("none", lambda settings, http: NullOCRClient("显式指定 ocr_backend=none"))
 
 
 # ----------------------------------------------------------------------
@@ -122,13 +146,41 @@ def build_image_client(settings: Settings, http: httpx.AsyncClient) -> ImageClie
     return builder(settings, http)
 
 
+def build_ocr_client(settings: Settings, http: httpx.AsyncClient) -> OCRClient:
+    """按配置构造 OCR 客户端。
+
+    与 LLM / 图像不同，OCR **没有远程实现可以退化**：它要么本机装了
+    rapidocr，要么就没有。所以这里的降级不是「换个实现假装能用」，
+    而是返回 `NullOCRClient` 明确回报不可用——这样图文评审这块会
+    如实标记为「未评」，而不是给出一堆 0 分让人误以为图片很差。
+    """
+    if not settings.vision_review_enabled:
+        return NullOCRClient("图文评审已关闭（VISION_REVIEW_ENABLED=false）")
+
+    name = "rapidocr" if settings.ocr_backend == "auto" else settings.ocr_backend
+    builder = _OCR_BUILDERS.get(name)
+    if builder is None:
+        raise ConfigurationError(
+            f"未注册的 OCR 后端：{settings.ocr_backend!r}；"
+            f"可选值：{available_ocr_providers()}"
+        )
+    client = builder(settings, http)
+    if name == "rapidocr" and not client.available:
+        return NullOCRClient(_MISSING_OCR_HINT)
+    return client
+
+
 __all__ = [
     "ImageBuilder",
     "LLMBuilder",
+    "OCRBuilder",
     "available_image_providers",
     "available_llm_providers",
+    "available_ocr_providers",
     "build_image_client",
     "build_llm_client",
+    "build_ocr_client",
     "register_image_provider",
     "register_llm_provider",
+    "register_ocr_provider",
 ]

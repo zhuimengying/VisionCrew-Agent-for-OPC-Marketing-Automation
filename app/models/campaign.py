@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.models.agents import ReviewOutput
 from app.models.assets import PlatformAsset
+from app.models.vision import VisionReview
 
 
 class BrandProfile(BaseModel):
@@ -94,6 +95,11 @@ class CampaignResponse(BaseModel):
     final_assets: dict[str, PlatformAsset] = Field(default_factory=dict)
     #: 沿用原接口字段名 `score`，前端无需改动
     score: ReviewOutput = Field(default_factory=ReviewOutput)
+    #: V0.3 的图文评审汇总（可读性 + 图文一致性）。
+    #: 与 `score` 并列而不是合并进去：`score` 是模型给出的文本方案评分，
+    #: 这里是 OCR 算出来的图片级评分，两者的来源和含义都不同，
+    #: 合并会让「分数掉了」无法归因。
+    vision: VisionReview = Field(default_factory=VisionReview)
     #: 降级/异常等需要让使用者知道的情况
     warnings: list[str] = Field(default_factory=list)
     duration_ms: int = 0
