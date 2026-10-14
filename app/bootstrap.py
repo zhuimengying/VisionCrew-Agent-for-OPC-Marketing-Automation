@@ -4,11 +4,12 @@
 因此测试时可以把任意一个部件换成假实现，不需要 monkeypatch。
 
 想换存储后端、换模型 Provider、加一个 Agent，改的都是这个文件。
+
+容器的**类型**定义在 `app/container.py`，这里只负责构造 —— 这样
+`app/api/` 可以只依赖类型模块，而不必反过来依赖组装根本身。
 """
 
 from __future__ import annotations
-
-from dataclasses import dataclass
 
 import httpx
 
@@ -17,39 +18,22 @@ from app.agents.optimizer import OptimizerAgent
 from app.agents.reviewer import ReviewerAgent
 from app.agents.strategy import StrategyAgent
 from app.agents.visual import VisualAgent
-from app.clients.base import ImageClient, LLMClient
-from app.clients.factory import build_image_client, build_llm_client
+from app.auth import AuthStore
+from app.clients.factory import build_image_client, build_llm_client, build_ocr_client
 from app.config import Settings
+from app.container import AppContainer
 from app.logging_setup import get_logger
+from app.pipeline.background import BackgroundRunner
+from app.pipeline.brand_review import BrandReviewer
 from app.pipeline.composer import AssetComposer
 from app.pipeline.orchestrator import CampaignOrchestrator
+from app.pipeline.vision_review import VisionReviewer
 from app.storage.base import CampaignRepository
 from app.storage.json_repo import JsonCampaignRepository
 from app.storage.sqlite_repo import SqliteCampaignRepository
-from app.api.tasks import TaskStore
-from app.auth import AuthStore
+from app.storage.tasks import TaskStore
 
 logger = get_logger(__name__)
-
-
-@dataclass(slots=True)
-class AppContainer:
-    """进程级共享依赖。放在 `app.state.container` 上供路由取用。"""
-
-    settings: Settings
-    http: httpx.AsyncClient
-    llm: LLMClient
-    image: ImageClient
-    orchestrator: CampaignOrchestrator
-    repository: CampaignRepository
-    task_store: TaskStore
-    auth: AuthStore
-
-    async def aclose(self) -> None:
-        """释放资源。顺序与创建相反。"""
-        await self.image.aclose()
-        await self.llm.aclose()
-        await self.http.aclose()
 
 
 def build_container(settings: Settings) -> AppContainer:
@@ -61,11 +45,14 @@ def build_container(settings: Settings) -> AppContainer:
 
     llm = build_llm_client(settings, http)
     image = build_image_client(settings, http)
+    ocr = build_ocr_client(settings, http)
 
     logger.info(
-        "模型层就绪：LLM=%s，Image=%s",
+        "模型层就绪：LLM=%s，Image=%s，OCR=%s（available=%s）",
         type(llm).__name__,
         type(image).__name__,
+        type(ocr).__name__,
+        ocr.available,
     )
 
     orchestrator = CampaignOrchestrator(
@@ -75,6 +62,21 @@ def build_container(settings: Settings) -> AppContainer:
         reviewer=ReviewerAgent(llm),
         optimizer=OptimizerAgent(llm),
         composer=AssetComposer(image, max_concurrent=settings.max_concurrent_images),
+        vision_reviewer=VisionReviewer(
+            ocr,
+            enabled=settings.vision_review_enabled,
+            min_font_ratio=settings.readability_min_font_ratio,
+            min_contrast=settings.readability_min_contrast,
+            match_threshold=settings.consistency_match_threshold,
+            max_concurrent=settings.max_concurrent_images,
+        ),
+        brand_reviewer=BrandReviewer(
+            http=http,
+            images_dir=settings.images_dir,
+            enabled=settings.brand_review_enabled,
+            color_distance=settings.brand_color_distance,
+            color_min_ratio=settings.brand_color_min_ratio,
+        ),
         optimization_enabled=settings.optimization_enabled,
         optimization_score_threshold=settings.optimization_score_threshold,
         optimization_max_iterations=settings.optimization_max_iterations,
@@ -90,11 +92,13 @@ def build_container(settings: Settings) -> AppContainer:
         http=http,
         llm=llm,
         image=image,
+        ocr=ocr,
         orchestrator=orchestrator,
+        background=BackgroundRunner(max_concurrent=settings.max_concurrent_tasks),
         repository=repository,
         task_store=TaskStore(settings.sqlite_path, settings.task_retention_hours),
         auth=AuthStore(settings.sqlite_path, settings.auth_token_hours),
     )
 
 
-__all__ = ["AppContainer", "build_container"]
+__all__ = ["build_container"]

@@ -7,8 +7,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models.agents import ReviewOutput
+from app.models.agents import MarketingPlan, ReviewOutput
 from app.models.assets import PlatformAsset
+from app.models.brand import BrandConsistency
+from app.models.vision import VisionReview
 
 
 class BrandProfile(BaseModel):
@@ -34,6 +36,17 @@ class CampaignRequest(BaseModel):
         min_length=1,
     )
     goal: str = Field("提升转化", max_length=120)
+    campaign_start: str = Field("", max_length=30)
+    campaign_end: str = Field("", max_length=30)
+    budget: str = Field("", max_length=80)
+    currency: str = Field("人民币", max_length=20)
+    product_price: str = Field("", max_length=80)
+    max_cac: str = Field("", max_length=80)
+    promotion_constraints: str = Field("", max_length=500)
+    target_region: str = Field("", max_length=200)
+    baseline: str = Field("", max_length=500)
+    conversion_channel: str = Field("", max_length=200)
+    primary_conversion: str = Field("", max_length=120)
     brand_profile: BrandProfile = Field(default_factory=BrandProfile)
 
     @field_validator("platforms", mode="after")
@@ -92,8 +105,18 @@ class CampaignResponse(BaseModel):
     request: CampaignRequest
     steps: list[AgentStep] = Field(default_factory=list)
     final_assets: dict[str, PlatformAsset] = Field(default_factory=dict)
+    #: 面向执行者的营销计划；默认值保证旧历史记录仍可读取。
+    marketing_plan: MarketingPlan = Field(default_factory=MarketingPlan)
     #: 沿用原接口字段名 `score`，前端无需改动
     score: ReviewOutput = Field(default_factory=ReviewOutput)
+    #: V0.3 的图文评审汇总（可读性 + 图文一致性）。
+    #: 与 `score` 并列而不是合并进去：`score` 是模型给出的文本方案评分，
+    #: 这里是 OCR 算出来的图片级评分，两者的来源和含义都不同，
+    #: 合并会让「分数掉了」无法归因。
+    vision: VisionReview = Field(default_factory=VisionReview)
+    #: V0.4 的品牌一致性评分（禁用词 / 偏好词 / 品牌色）。
+    #: 同样与 `score` 并列：它由规则与像素计算得出，不是模型给的评价。
+    brand: BrandConsistency = Field(default_factory=BrandConsistency)
     #: 降级/异常等需要让使用者知道的情况
     warnings: list[str] = Field(default_factory=list)
     duration_ms: int = 0

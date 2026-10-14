@@ -13,15 +13,17 @@ from __future__ import annotations
 
 import base64
 import binascii
+import io
+import os
 import re
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 from uuid import uuid4
-from xml.sax.saxutils import escape as xml_escape
 
 import httpx
+from PIL import Image, ImageDraw, ImageFont
 
 from app.clients.http_retry import post_with_retry
 from app.errors import ImageGenerationError, VisionCrewError
@@ -45,35 +47,309 @@ def parse_size(size: str) -> tuple[int, int]:
     return width, height
 
 
-def render_placeholder_svg(platform: str, size: str) -> str:
-    """生成演示/降级用的内联 SVG（data URI）。
+#: 演示图配色。刻意用高对比度的深色文字配浅色底，
+#: 这样 V0.3 的文字可读性检查才是「真的在量一张合格的图」。
+_DEFAULT_PALETTE: dict[str, tuple[int, int, int]] = {
+    "background": (238, 246, 241),
+    "title": (30, 82, 58),
+    "body": (62, 88, 74),
+    "accent": (176, 74, 28),
+    "muted": (108, 128, 118),
+}
 
-    两个修正：
-    - viewBox 跟随真实尺寸。原实现固定 `viewBox="0 0 1024 1024"`，
-      而 width/height 是 1024x1536，导致竖版占位图被拉伸变形；
-    - 平台名做 XML 转义。它来自用户输入，直接拼进 SVG 会破坏文档结构。
+#: 渲染中文所需字体，按优先级尝试。缺字体时退回 Pillow 内置位图字体。
+_FONT_FILES = (
+    "msyh.ttc",
+    "msyhbd.ttc",
+    "simhei.ttf",
+    "Deng.ttf",
+    "simsun.ttc",
+    "NotoSansCJK-Regular.ttc",
+    "wqy-zenhei.ttc",
+    "DejaVuSans.ttf",
+)
+
+_HEX_RE = re.compile(r"^#?([0-9a-fA-F]{6})$")
+
+
+def parse_hex_color(value: object) -> tuple[int, int, int] | None:
+    """解析 `#rrggbb`；不合法返回 None 而不是抛异常。
+
+    品牌色来自用户输入，写错一个字符不该让整次生成失败。
+    （公开而非私有：品牌一致性评分也要用它解析档案里的品牌色。）
+    """
+    matched = _HEX_RE.match(str(value).strip())
+    if not matched:
+        return None
+    digits = matched.group(1)
+    return (int(digits[0:2], 16), int(digits[2:4], 16), int(digits[4:6], 16))
+
+
+@lru_cache(maxsize=1)
+def _font_path() -> Path | None:
+    """找一个可用的 TrueType 字体文件。结果缓存，避免反复扫目录。"""
+    directories: list[Path] = []
+    windows_dir = os.environ.get("WINDIR")
+    if windows_dir:
+        directories.append(Path(windows_dir) / "Fonts")
+    directories.extend(
+        [
+            Path("/usr/share/fonts"),
+            Path("/usr/local/share/fonts"),
+            Path("/System/Library/Fonts"),
+            Path.home() / ".fonts",
+        ]
+    )
+    for name in _FONT_FILES:
+        for directory in directories:
+            if not directory.is_dir():
+                continue
+            direct = directory / name
+            if direct.is_file():
+                return direct
+            try:
+                found = next(directory.rglob(name), None)
+            except OSError:
+                found = None
+            if found is not None:
+                return found
+    return None
+
+
+@lru_cache(maxsize=32)
+def _load_font(size_px: int) -> ImageFont.ImageFont:
+    """按像素大小加载字体；拿不到 TrueType 时退回内置字体。"""
+    path = _font_path()
+    if path is not None:
+        try:
+            return ImageFont.truetype(str(path), size_px)
+        except OSError:
+            pass
+    return ImageFont.load_default()
+
+
+def _font_size(font: ImageFont.ImageFont, fallback: int) -> int:
+    """取字号。Pillow 内置位图字体没有 `.size`，用调用方给的估计值兜底。"""
+    size = getattr(font, "size", None)
+    return size if isinstance(size, int) and size > 0 else max(1, fallback)
+
+
+def _advance(font: ImageFont.ImageFont, fallback: int, spacing: float = 1.3) -> int:
+    """一行文字推进的纵向高度 = 字号 × 行距。
+
+    注意是乘**字号**而不是乘画面尺寸：早先把比例误乘到了画面上，
+    得到一个 6px 的行距，多行标题会叠在一起。
+    """
+    return int(_font_size(font, fallback) * spacing)
+
+
+def _wrap_text(
+    draw: ImageDraw.ImageDraw,
+    text: str,
+    font: ImageFont.ImageFont,
+    max_width: float,
+    *,
+    max_lines: int,
+) -> list[str]:
+    """按像素宽度折行；超出行数上限时截断并加省略号。
+
+    中英文混排没有天然断词点，所以按**字符**累加试探宽度——
+    中文场景下这比按空格分词稳。超长标题真的会被截断，
+    而这正是图文一致性评审要抓的「文案没能完整上到图上」。
+    """
+    cleaned = " ".join(str(text).split())
+    if not cleaned or max_lines <= 0:
+        return []
+
+    lines: list[str] = []
+    current = ""
+    for char in cleaned:
+        candidate = current + char
+        if not current or draw.textlength(candidate, font=font) <= max_width:
+            current = candidate
+            continue
+        lines.append(current)
+        if len(lines) >= max_lines:
+            current = char
+            break
+        current = char
+    else:
+        if current:
+            lines.append(current)
+        return lines
+
+    if current:
+        lines.append(current)
+    if len(lines) > max_lines:
+        lines = lines[:max_lines]
+
+    placed = sum(len(line) for line in lines)
+    if placed < len(cleaned) and lines:
+        last = lines[-1]
+        while last and draw.textlength(last + "…", font=font) > max_width:
+            last = last[:-1]
+        lines[-1] = (last + "…") if last else "…"
+    return lines
+
+
+def render_placeholder_png_bytes(
+    platform: str,
+    size: str,
+    *,
+    headline: str = "",
+    sub_headline: str = "",
+    cta: str = "",
+    product_name: str = "",
+    brand_colors: list[str] | None = None,
+) -> bytes:
+    """渲染演示/降级用的营销主图，返回 PNG 字节。
+
+    为什么不用原来的 SVG：V0.3 的图文评审要靠 OCR 从图里认字，
+    而 OCR 只能读位图。图上没有字，可读性与一致性就永远无从计算，
+    功能等于没做。所以这里改成用 Pillow 渲染一张**像样的营销主图**。
+
+    标题按可用宽度折行、超长则截断——刻意的，见 `_wrap_text`。
     """
     width, height = parse_size(size)
     scale = min(width, height)
-    inset = int(scale * 0.078)
-    box = scale - inset * 2
-    title_size = max(12, int(scale * 0.062))
-    subtitle_size = max(10, int(scale * 0.030))
+    palette = dict(_DEFAULT_PALETTE)
+    for raw in brand_colors or []:
+        parsed = parse_hex_color(raw)
+        if parsed is not None:
+            palette["accent"] = parsed
+            break
 
-    svg = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}">'
-        f'<rect width="{width}" height="{height}" fill="#eef6f1"/>'
-        f'<rect x="{inset}" y="{inset}" width="{box}" height="{box}" rx="24" fill="#dceee2"/>'
-        f'<text x="{width // 2}" y="{height // 2 - title_size // 3}" text-anchor="middle" '
-        f'font-size="{title_size}" font-family="Arial, Helvetica, sans-serif" '
-        f'fill="#276749">{xml_escape(platform)}</text>'
-        f'<text x="{width // 2}" y="{height // 2 + subtitle_size}" text-anchor="middle" '
-        f'font-size="{subtitle_size}" font-family="Arial, Helvetica, sans-serif" '
-        f'fill="#466052">Demo visual preview</text>'
-        f"</svg>"
+    image = Image.new("RGB", (width, height), palette["background"])
+    draw = ImageDraw.Draw(image)
+
+    margin = max(10, int(scale * 0.06))
+    available = max(40, width - margin * 2)
+
+    # 字号一律按 min(宽,高) 缩放，保证横竖版观感一致。
+    # 最小值都取得比 2% 的「可读性下限」略高——演示图本来就该是一张合格的营销图，
+    # 不该被自家的可读性检查判为不合格。
+    brand_size = max(12, int(scale * 0.036))
+    title_size = max(18, int(scale * 0.072))
+    sub_size = max(12, int(scale * 0.038))
+    cta_size = max(12, int(scale * 0.040))
+    tag_size = max(11, int(scale * 0.034))
+
+    # 先折行、再算总高度，最后整体垂直居中。
+    # 内容全挤在顶部时，1024x1536 的竖版图下面会空掉七成，像没画完。
+    brand_text = product_name.strip()
+    brand_font = _load_font(brand_size)
+    title_font = _load_font(title_size)
+    sub_font = _load_font(sub_size)
+    cta_font = _load_font(cta_size)
+
+    title_text = headline.strip() or brand_text or platform
+    title_lines = _wrap_text(draw, title_text, title_font, available, max_lines=3)
+    sub_lines = (
+        _wrap_text(draw, sub_headline, sub_font, available, max_lines=2)
+        if sub_headline.strip()
+        else []
     )
-    return f"data:image/svg+xml,{quote(svg)}"
+
+    cta_text = (cta.strip() or "立即了解")[:16]
+    pad_x, pad_y = int(scale * 0.030), int(scale * 0.016)
+    text_width = draw.textlength(cta_text, font=cta_font)
+    text_height = _font_size(cta_font, cta_size)
+    button_height = text_height + pad_y * 2
+
+    brand_advance = _advance(brand_font, brand_size, 1.45) if brand_text else 0
+    title_advance = _advance(title_font, title_size, 1.28)
+    sub_advance = _advance(sub_font, sub_size, 1.32)
+    gap_before_sub = int(scale * 0.018)
+    gap_before_cta = int(scale * 0.032)
+
+    content_height = brand_advance + title_advance * len(title_lines) + gap_before_cta + button_height
+    if sub_lines:
+        content_height += gap_before_sub + sub_advance * len(sub_lines)
+
+    cursor = max(margin, (height - content_height) // 2)
+
+    # 品牌行：产品名。图文一致性会核对它是否真的出现在图上。
+    if brand_text:
+        draw.text((margin, cursor), brand_text, font=brand_font, fill=palette["muted"])
+        cursor += brand_advance
+
+    # 主标题
+    for line in title_lines:
+        draw.text((margin, cursor), line, font=title_font, fill=palette["title"])
+        cursor += title_advance
+
+    # 副标题
+    if sub_lines:
+        cursor += gap_before_sub
+        for line in sub_lines:
+            draw.text((margin, cursor), line, font=sub_font, fill=palette["body"])
+            cursor += sub_advance
+
+    # CTA 按钮：文字色按底色亮度选，保证对比度足够被识别
+    cursor += gap_before_cta
+    cta_top = min(cursor, height - margin - button_height)
+    accent = palette["accent"]
+    brightness = (accent[0] * 299 + accent[1] * 587 + accent[2] * 114) / 1000
+    draw.rounded_rectangle(
+        (margin, cta_top, margin + text_width + pad_x * 2, cta_top + button_height),
+        radius=max(4, int(scale * 0.014)),
+        fill=accent,
+    )
+    draw.text(
+        (margin + pad_x, cta_top + pad_y),
+        cta_text,
+        font=cta_font,
+        fill=(255, 255, 255) if brightness < 150 else (20, 20, 20),
+    )
+
+    # 右下角平台标签：让不同平台的图可区分
+    tag = str(platform).strip()
+    if tag:
+        tag_font = _load_font(tag_size)
+        tag_width = draw.textlength(tag, font=tag_font)
+        draw.text(
+            (max(margin, int(width - margin - tag_width)), height - margin - _font_size(tag_font, tag_size)),
+            tag,
+            font=tag_font,
+            fill=palette["muted"],
+        )
+
+    buffer = io.BytesIO()
+    image.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
+
+
+def _to_data_uri(payload: bytes) -> str:
+    return "data:image/png;base64," + base64.b64encode(payload).decode("ascii")
+
+
+def render_placeholder_png(
+    platform: str,
+    size: str,
+    *,
+    headline: str = "",
+    sub_headline: str = "",
+    cta: str = "",
+    product_name: str = "",
+    brand_colors: list[str] | None = None,
+) -> str:
+    """渲染演示图并返回内联 data URI。
+
+    适合单元测试与需要「一张自包含图片」的场景。
+    正式流程请用 `persist_placeholder` —— 它把图落到磁盘，
+    历史记录里就不必再内联几十 KB 的 base64。
+    """
+    return _to_data_uri(
+        render_placeholder_png_bytes(
+            platform,
+            size,
+            headline=headline,
+            sub_headline=sub_headline,
+            cta=cta,
+            product_name=product_name,
+            brand_colors=brand_colors,
+        )
+    )
 
 
 def _elapsed_ms(started: float) -> int:
@@ -97,16 +373,62 @@ def _sniff_extension(data: bytes) -> str:
     return ".png"
 
 
-class DemoImageClient:
-    """不调用外部接口，返回内置 SVG 占位图。"""
+def render_request_placeholder_bytes(request: ImageRequest) -> bytes:
+    """按一次图像请求渲染占位图，把随请求带下来的文案一起画进去。"""
+    return render_placeholder_png_bytes(
+        request.platform,
+        request.size,
+        headline=request.headline,
+        sub_headline=request.sub_headline,
+        cta=request.cta,
+        product_name=request.product_name,
+        brand_colors=request.brand_colors,
+    )
 
-    def __init__(self, reason: str = "") -> None:
+
+def render_request_placeholder(request: ImageRequest) -> str:
+    """按一次图像请求渲染占位图，返回内联 data URI。"""
+    return _to_data_uri(render_request_placeholder_bytes(request))
+
+
+def persist_placeholder(request: ImageRequest, images_dir: Path | None) -> str:
+    """渲染占位图并落盘，返回可访问的 URL。
+
+    优先写成 `/generated/<name>.png` 而不是内联 data URI。这不是洁癖：
+    实测一条演示记录 233 KB 里 **95%** 是内联的 base64 展示图，而历史列表
+    接口会把每条记录完整解析一遍——代价随历史总量线性增长、与 limit 无关。
+    落盘后单条记录回落到约 11 KB，列表接口也一起变便宜。
+
+    附带好处是演示路径与真实图像路径**收敛到同一种形式**（都是
+    `/generated/<文件>`），少一条要分别维护的分叉；OCR 客户端本来就支持
+    读本地文件。
+
+    没有可写目录（纯内存场景、单元测试）或写盘失败时退回 data URI——
+    磁盘问题不该让「至少还有张图能看」这件事也丢掉。
+    """
+    payload = render_request_placeholder_bytes(request)
+    if images_dir is not None:
+        try:
+            images_dir.mkdir(parents=True, exist_ok=True)
+            path = images_dir / f"{uuid4().hex}.png"
+            path.write_bytes(payload)
+            return f"/generated/{path.name}"
+        except OSError as exc:
+            logger.warning("占位图写盘失败，已退回内联 data URI：%s", exc)
+    return _to_data_uri(payload)
+
+
+class DemoImageClient:
+    """不调用外部接口，渲染内置 PNG 占位图（带真实文案）。"""
+
+    def __init__(self, reason: str = "", *, images_dir: Path | None = None) -> None:
         self.reason = reason
+        self._images_dir = images_dir
 
     async def generate(self, request: ImageRequest) -> ImageAsset:
         return ImageAsset(
             status="demo",
-            image_url=render_placeholder_svg(request.platform, request.size),
+            image_url=persist_placeholder(request, self._images_dir),
             source="demo",
             prompt=request.prompt,
             elapsed_ms=0,
@@ -191,7 +513,7 @@ class OpenAICompatibleImageClient:
             error=error,
             prompt=request.prompt,
             elapsed_ms=_elapsed_ms(started),
-            fallback_image_url=render_placeholder_svg(request.platform, request.size),
+            fallback_image_url=persist_placeholder(request, self._images_dir),
         )
 
     @staticmethod
@@ -243,6 +565,11 @@ class OpenAICompatibleImageClient:
 __all__ = [
     "DemoImageClient",
     "OpenAICompatibleImageClient",
+    "parse_hex_color",
     "parse_size",
-    "render_placeholder_svg",
+    "persist_placeholder",
+    "render_placeholder_png",
+    "render_placeholder_png_bytes",
+    "render_request_placeholder",
+    "render_request_placeholder_bytes",
 ]

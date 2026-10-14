@@ -5,25 +5,23 @@
 1. **原子写入**：先写 `.tmp` 再 `os.replace`。直接覆写时若进程中断，
    会留下一个半截的 JSON，之后读取必然失败。
 2. **容错读取**：遇到损坏文件只记警告并跳过，不让一条坏记录
-   导致整个历史列表 500。
+   导致整个历史列表 500。这条行为已写进 `storage/base.py` 的协议文档，
+   SQLite 实现必须与之一致。
 3. **路径校验**：`campaign_id` 来自 URL，直接拼路径会形成目录穿越
-   （`../../` 可读到项目外任意文件）。这里只接受十六进制/UUID 形状的 id。
+   （`../../` 可读到项目外任意文件）。共享的校验函数在 `storage/base.py`。
 """
 
 from __future__ import annotations
 
 import os
-import re
 from pathlib import Path
 
 from app.errors import StorageError
 from app.logging_setup import get_logger
 from app.models.campaign import CampaignResponse, CampaignSummary
+from app.storage.base import is_safe_campaign_id
 
 logger = get_logger(__name__)
-
-#: 只允许 uuid4().hex 或标准 UUID 形式，杜绝目录穿越
-_SAFE_ID_RE = re.compile(r"^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$")
 
 
 class JsonCampaignRepository:
@@ -50,7 +48,7 @@ class JsonCampaignRepository:
                     logger.warning("残留临时文件未能删除：%s", temp)
 
     def get(self, campaign_id: str, owner_id: str | None = None) -> CampaignResponse | None:
-        if not _SAFE_ID_RE.match(campaign_id or ""):
+        if not is_safe_campaign_id(campaign_id):
             return None
         record = self._load(self._dir / f"{campaign_id}.json")
         if record is None or (owner_id is not None and record.owner_id != owner_id):
@@ -76,7 +74,7 @@ class JsonCampaignRepository:
 
     # ------------------------------------------------------------------
     def _path_for(self, campaign_id: str) -> Path:
-        if not _SAFE_ID_RE.match(campaign_id or ""):
+        if not is_safe_campaign_id(campaign_id):
             raise StorageError(f"非法的记录 id：{campaign_id!r}")
         return self._dir / f"{campaign_id}.json"
 

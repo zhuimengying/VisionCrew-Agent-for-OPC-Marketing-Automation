@@ -15,6 +15,7 @@ from app.agents import (
     StrategyAgent,
     VisualAgent,
 )
+from app.agents.prompts import format_request
 from app.errors import AgentError, LLMError
 from app.models.agents import VisualOutput
 from app.models.campaign import CampaignRequest
@@ -78,6 +79,40 @@ class TestFallbacks:
         output = StrategyAgent(StubLLMClient()).fallback(_context())
         assert "轻量便携咖啡杯" in output.positioning
         assert set(output.platform_strategy) == {"小红书", "抖音"}
+        plan = output.marketing_plan
+        assert plan.objective == "提升转化"
+        assert {item.stage for item in plan.funnel} == {"认知", "考虑", "转化"}
+        assert {item.platform for item in plan.channels} == {"小红书", "抖音"}
+        assert plan.budget_total == "待补充"
+        assert all(item.target == "待补充" for item in plan.kpis)
+
+    def test_strategy_uses_provided_campaign_inputs(self) -> None:
+        context = _context()
+        context.request = context.request.model_copy(update={
+            "campaign_start": "2026-11-01",
+            "campaign_end": "2026-11-30",
+            "budget": "50000",
+            "currency": "人民币",
+            "product_price": "199 元/件",
+            "max_cac": "60 元/单",
+            "promotion_constraints": "不提供赠品",
+            "target_region": "中国大陆",
+            "baseline": "月均成交 300 单",
+            "conversion_channel": "天猫店铺",
+            "primary_conversion": "完成首购",
+        })
+
+        plan = StrategyAgent(StubLLMClient()).fallback(context).marketing_plan
+        prompt = format_request(context.request)
+
+        assert plan.campaign_period == "2026-11-01 至 2026-11-30"
+        assert plan.budget_total == "50000 人民币"
+        assert plan.primary_conversion == "完成首购"
+        assert plan.offer_strategy == "不提供赠品"
+        assert all(value in prompt for value in (
+            "2026-11-01", "50000", "199 元/件", "60 元/单", "中国大陆",
+            "月均成交 300 单", "天猫店铺", "完成首购",
+        ))
 
     def test_copywriter_covers_every_platform(self) -> None:
         output = CopywriterAgent(StubLLMClient()).fallback(_context(["小红书", "抖音", "电商主图"]))

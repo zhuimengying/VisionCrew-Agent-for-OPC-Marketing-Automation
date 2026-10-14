@@ -6,3 +6,9 @@ httpx>=0.28
 pydantic>=2.11
 pydantic-settings>=2.7
 python-dotenv>=1.0
+# 演示/降级用的占位图由 Pillow 渲染成 PNG。
+# 必须是位图而不是 SVG：V0.3 的图文评审要靠 OCR 从图里认字，而 OCR 读不了 SVG。
+Pillow>=11.0
+
+# 可选的图文评审 OCR 后端见 requirements-ocr.txt。
+# 不装也能完整跑通流程，只是响应里的 vision 会如实标记为「未评」。

@@ -22,6 +22,18 @@ body {
   padding: 48px 24px;
 }
 
+/* 结果页用更宽的一列：素材卡片是 auto-fit 网格，760px 会显得挤。
+   （这个类原先在结果页被引用，但从未定义——结果页因此没有居中、
+   也没有页面留白，面板直接顶满视口宽度。） */
+.result-shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1040px);
+  justify-content: center;
+  align-items: start;
+  min-height: 100vh;
+  padding: 48px 24px;
+}
+
 .auth-shell {
   display: grid;
   place-items: center;
@@ -111,10 +123,6 @@ body {
   overflow: auto;
 }
 
-.index-output-panel {
-  display: none;
-}
-
 .eyebrow {
   margin: 0 0 8px;
   color: #49745a;
@@ -149,6 +157,12 @@ form {
   gap: 16px;
 }
 
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
 label {
   display: grid;
   gap: 8px;
@@ -171,6 +185,59 @@ textarea {
 
 textarea {
   resize: vertical;
+}
+
+.brand-colors-fieldset {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  border: 1px solid #cfd8e6;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.brand-colors-fieldset legend {
+  padding: 0 4px;
+  color: #2d3748;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.brand-colors-list {
+  display: grid;
+  gap: 8px;
+}
+
+.brand-color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-color-row input[type="color"] {
+  width: 48px;
+  height: 36px;
+  padding: 3px;
+  cursor: pointer;
+}
+
+.add-color-button,
+.remove-color-button {
+  width: fit-content;
+  padding: 8px 12px;
+}
+
+.remove-color-button {
+  border: 1px solid #d5a6a6;
+  background: #fff8f8;
+  color: #9b3d3d;
+}
+
+.field-hint {
+  margin: 0;
+  color: #647084;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 button {
@@ -210,44 +277,6 @@ button:disabled {
   color: #276749;
   padding: 7px 12px;
   font-size: 13px;
-  font-weight: 700;
-}
-
-.score-box {
-  margin: 20px 0;
-}
-
-.iterations {
-  margin: 0 0 20px;
-}
-
-.iteration-card {
-  display: grid;
-  gap: 10px;
-  border: 1px solid #dce8df;
-  border-radius: 8px;
-  padding: 14px 16px;
-  background: #f8fcf9;
-}
-
-.iteration-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.iteration-chip {
-  border: 1px solid #cfd8e6;
-  border-radius: 999px;
-  padding: 5px 10px;
-  color: #647084;
-  font-size: 12px;
-}
-
-.iteration-chip--selected {
-  border-color: #9ac2a7;
-  background: #eef6f1;
-  color: #276749;
   font-weight: 700;
 }
 
@@ -308,11 +337,23 @@ button:disabled {
 
 .score-card {
   display: grid;
-  gap: 8px;
+  gap: 10px;
+  align-content: start;
   border: 1px solid #dce8df;
   border-radius: 8px;
   padding: 16px;
   background: #f8fcf9;
+}
+
+/* 评分卡表头：左边标题、右边大分数 */
+.score-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  color: #49745a;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 .score-card strong {
@@ -432,18 +473,6 @@ pre {
   margin-bottom: 6px;
 }
 
-.badge {
-  border-radius: 999px;
-  padding: 3px 9px;
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.badge--warn {
-  background: #fff5e0;
-  color: #9c6b12;
-}
-
 .muted {
   display: block;
   margin-bottom: 8px;
@@ -468,8 +497,172 @@ pre {
   opacity: 0.5;
 }
 
+/* ============================================================
+   结果页
+   ============================================================ */
+
+/* 三块评分并排。auto-fit 让窄屏自动变单列，不必额外写媒体查询。 */
+.summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin: 20px 0;
+}
+
+.metric-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.metric-list li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: #4a5568;
+}
+
+.metric-list b {
+  color: #276749;
+  font-weight: 700;
+  text-align: right;
+}
+
+.issue-list {
+  margin: 0;
+  padding-left: 18px;
+  color: #7b5806;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.review-note {
+  margin: 0;
+  color: #647084;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.result-section {
+  margin-top: 28px;
+}
+
+.result-section > h2 {
+  margin-bottom: 14px;
+  font-size: 18px;
+}
+
+.marketing-plan-section {
+  border-bottom: 1px solid #e6ebf2;
+  padding-bottom: 24px;
+}
+
+.plan-overview {
+  border-left: 3px solid #276749;
+  padding: 4px 0 4px 16px;
+}
+
+.plan-overview h3 {
+  margin: 6px 0;
+  font-size: 20px;
+}
+
+.plan-overview p,
+.plan-meta {
+  margin: 6px 0;
+  color: #4a5568;
+  line-height: 1.65;
+}
+
+.plan-overview .plan-status {
+  color: #276749;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px 28px;
+  margin-top: 20px;
+}
+
+.plan-block {
+  min-width: 0;
+}
+
+.plan-block h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.plan-list,
+.plan-notes {
+  margin: 0;
+  padding-left: 18px;
+  color: #4a5568;
+  font-size: 13px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.plan-notes {
+  margin-top: 16px;
+  color: #7b5806;
+}
+
+/* 生成过程：默认折叠，避免五个 Agent 的原始产出淹没交付物 */
+.process-block {
+  margin-top: 28px;
+  border-top: 1px solid #e6ebf2;
+  padding-top: 18px;
+}
+
+.process-block > summary {
+  cursor: pointer;
+  color: #49745a;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.process-block[open] > summary {
+  margin-bottom: 14px;
+}
+
+/* 素材卡上的图文评审信息（卡片是深色的，所以要用浅色文字） */
+.asset-review {
+  margin-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  padding-top: 10px;
+  color: #a9c8b4;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.asset-review p {
+  margin: 0 0 4px;
+}
+
+/* 表单里的分区小标题（品牌档案那一段） */
+.form-section-title {
+  margin: 8px 0 0;
+  padding-top: 14px;
+  border-top: 1px solid #e6ebf2;
+}
+
+@media (max-width: 520px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 900px) {
-  .shell {
+  .shell,
+  .result-shell {
     grid-template-columns: 1fr;
     padding: 16px;
   }

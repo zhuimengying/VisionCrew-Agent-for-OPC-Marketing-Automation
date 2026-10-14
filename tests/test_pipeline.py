@@ -14,7 +14,7 @@ from app.agents import (
 )
 from app.errors import LLMError
 from app.models.agents import CopyOutput, OptimizationOutput, VisualOutput
-from app.models.campaign import CampaignRequest
+from app.models.campaign import BrandProfile, CampaignRequest
 from app.models.context import CampaignContext
 from app.pipeline.composer import AssetComposer
 from app.pipeline.orchestrator import CampaignOrchestrator
@@ -214,3 +214,57 @@ class TestComposer:
         assert len(assets) == 2
         assert all(asset.image.status == "failed" for asset in assets.values())
         assert all(asset.image.fallback_image_url for asset in assets.values())
+
+
+class TestCtaResolution:
+    """CTA 的兜底顺序：文案 Agent 给的 → 品牌档案的默认 CTA → 通用兜底。
+
+    中间那一级此前只存在于文案 Agent 的**兜底数据**里，所以模型正常返回
+    但 cta 是空串时，品牌默认 CTA 会被跳过、直接落到「立即了解」。
+    这里把顺序钉在真正决定 CTA 的地方（Composer）。
+    """
+
+    def _ctx(self, default_cta: str) -> CampaignContext:
+        return CampaignContext(
+            request=CampaignRequest(
+                product_name="轻量便携咖啡杯",
+                product_info="一款适合通勤的保温咖啡杯产品信息。",
+                target_audience="城市白领",
+                platforms=["小红书"],
+                brand_profile=BrandProfile(default_cta=default_cta),
+            )
+        )
+
+    def _image_request(self, *, copy_cta: str, default_cta: str = ""):
+        from app.platforms.specs import resolve_platform
+
+        composer = AssetComposer(StubImageClient())
+        return composer._image_request(
+            resolve_platform("小红书"),
+            CopyOutput(headline="标题", sub_headline="副标题", cta=copy_cta),
+            VisualOutput(image_prompt="提示词", negative_prompt="低质量", layout="居中"),
+            "提示词",
+            self._ctx(default_cta),
+        )
+
+    def test_copywriter_cta_wins(self) -> None:
+        assert self._image_request(copy_cta="马上抢", default_cta="去逛逛").cta == "马上抢"
+
+    def test_brand_default_is_used_when_copy_has_none(self) -> None:
+        assert self._image_request(copy_cta="", default_cta="去逛逛").cta == "去逛逛"
+
+    def test_generic_fallback_when_nothing_is_declared(self) -> None:
+        assert self._image_request(copy_cta="", default_cta="").cta == "立即了解"
+
+    def test_blank_strings_count_as_empty(self) -> None:
+        assert self._image_request(copy_cta="   ", default_cta="  ").cta == "立即了解"
+
+    async def test_platform_asset_reuses_the_same_cta(self) -> None:
+        """图上画的字与接口返回的字段必须一致，不能各算一次。"""
+        ctx = self._ctx("去逛逛")
+        ctx.copy = CopyOutput(headline="标题", sub_headline="副标题", cta="")
+        ctx.visual = VisualOutput(image_prompt="提示词", negative_prompt="低质量", layout="居中")
+
+        assets = await AssetComposer(StubImageClient()).compose(ctx)
+
+        assert assets["小红书"].cta == "去逛逛"

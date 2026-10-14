@@ -1,35 +1,41 @@
 # 项目架构
 
 本文说明 `visioncrew/` 的分层方式、为什么这样拆、以及在哪里扩展。
-重构前的实现在上一层目录（`../app/`），两者可直接对照。
+重构前的扁平实现原先放在工作区的上一层目录，仅供重构期对照，**已清理** ——
+它不在本仓库、也不在 Git 历史里（仓库的首个提交就已是解耦版）。
+新旧结构的具体差异见第六节。
 
 ## 一、分层与依赖方向
 
 依赖是**单向**的，任何一层都不得反向依赖上层：
 
 ```
-                    ┌──────────────┐
-                    │   main.py    │  组装根：只负责接线
-                    └──────┬───────┘
-                           │
-        ┌──────────────────┼──────────────────┐
-        ▼                  ▼                  ▼
-   ┌─────────┐       ┌──────────┐       ┌──────────┐
-   │   api   │       │ pipeline │       │ storage  │
-   └────┬────┘       └────┬─────┘       └────┬─────┘
-        │                 │                  │
-        │                 ▼                  │
-        │            ┌─────────┐             │
-        │            │ agents  │             │
-        │            └────┬────┘             │
-        │                 │                  │
-        ▼                 ▼                  ▼
-   ┌──────────────────────────────────────────────┐
-   │  clients (LLM/Image)   platforms   models     │
-   └──────────────────────────────────────────────┘
-                           │
-                           ▼
-                      config / errors
+                        ┌──────────────┐
+                        │   main.py    │  入口：构造应用与生命周期
+                        └──────┬───────┘
+                  ┌────────────┴────────────┐
+                  ▼                         ▼
+          ┌───────────────┐         ┌───────────────┐
+          │  bootstrap.py │         │      api/     │
+          │   （组装根）   │         │  HTTP 与鉴权  │
+          └───────┬───────┘         └───────┬───────┘
+                  │                         │
+                  └────────────┬────────────┘
+                               ▼
+                      ┌──────────────────┐
+                      │   container.py   │  容器的类型定义 + 资源释放
+                      └────────┬─────────┘
+                               │
+        ┌──────────┬───────────┼───────────┬──────────┐
+        ▼          ▼           ▼           ▼          ▼
+    pipeline   storage     clients      auth      config
+        │          │
+        ▼          │
+     agents        │
+        │          │
+        └────┬─────┘
+             ▼
+   platforms / models / errors / logging_setup
 ```
 
 | 层 | 目录 | 职责 | 不许做的事 |
@@ -37,10 +43,21 @@
 | models | `app/models/` | 数据契约、容错解析 | 不依赖任何其他业务层 |
 | clients | `app/clients/` | 调外部模型，只管 IO | 不做业务判断，不决定降级策略 |
 | agents | `app/agents/` | 单个 Agent 的语义与兜底 | 不互相 import |
-| pipeline | `app/pipeline/` | 编排顺序、素材合成 | 不含提示词与业务文案 |
-| storage | `app/storage/` | 结果持久化 | 不认识 Agent 与 HTTP |
-| api | `app/api/` | HTTP 契约、参数策略 | 不写业务逻辑 |
-| main | `app/main.py` | 组装、生命周期 | — |
+| pipeline | `app/pipeline/` | 编排顺序、素材合成、图文评审、后台执行 | 不含提示词与业务文案 |
+| storage | `app/storage/` | 结果与任务持久化 | 不认识 Agent 与 HTTP |
+| api | `app/api/` | HTTP 契约、参数策略、鉴权 | 不写业务逻辑，**不依赖组装根** |
+| container | `app/container.py` | 容器的类型定义与资源释放 | 不构造任何对象 |
+| bootstrap | `app/bootstrap.py` | 组装根：对象图在这里搭一次 | — |
+| main | `app/main.py` | 入口、生命周期 | — |
+
+**`api` 与 `bootstrap` 之间没有依赖。** 这一点是刻意维持的：容器类型
+原先定义在 `bootstrap.py` 里，于是 `api/deps.py` 必须
+`from app.bootstrap import AppContainer` —— api 层反过来依赖组装根，
+而组装根又要 import api（异步任务状态表当时放在 `api/tasks.py`），
+形成方向上的来回。现在：
+
+- 容器类型移到 `app/container.py`，两边都只依赖它；
+- 任务状态表移到 `app/storage/tasks.py`，它本来就是存储关注点。
 
 `models` 是最底层，**不依赖 platforms / clients / agents**。平台解析因此由调用方
 （Agent、Composer、路由）各自触发，而不是塞进数据模型。
@@ -56,13 +73,18 @@ visioncrew/
 │   ├── errors.py            异常层次
 │   ├── logging_setup.py     日志配置
 │   ├── api/
-│   │   ├── deps.py          依赖注入
+│   │   ├── deps.py          依赖注入（只依赖 container 的类型）
 │   │   ├── middleware.py    请求 ID + 耗时
 │   │   ├── router.py        /api 汇总
-│   │   └── routes/          health / campaigns / platforms
+│   │   └── routes/          health / auth / campaigns / platforms
+│   ├── container.py         共享容器的类型定义 + 资源释放
+│   ├── bootstrap.py         组装根：对象图在这里搭一次
+│   ├── auth.py              用户与会话存储（PBKDF2 + SQLite）
 │   ├── models/
 │   │   ├── agents.py        五个 Agent 的输出契约  ← 多人协作最重要的文件
 │   │   ├── assets.py        ImageAsset / PlatformAsset
+│   │   ├── vision.py        图文评审契约（可读性 / 一致性）
+│   │   ├── brand.py         品牌一致性评分契约
 │   │   ├── campaign.py      请求、响应、摘要
 │   │   ├── context.py       Agent 之间的状态载体
 │   │   └── parsing.py       LLM 输出容错解析
@@ -76,19 +98,27 @@ visioncrew/
 │   │   └── optimizer.py     ┘
 │   ├── pipeline/
 │   │   ├── orchestrator.py  顺序执行 + 记录
-│   │   └── composer.py      素材合成（并发 + 逐平台降级）
+│   │   ├── composer.py      素材合成（并发 + 逐平台降级）
+│   │   ├── vision_review.py 图文评审（OCR + 阈值判定，不调 LLM）
+│   │   ├── brand_review.py  品牌一致性评分（规则 + 像素，不调 LLM）
+│   │   ├── background.py    受控后台执行（并发上限 + 强引用 + 异常出口）
+│   │   └── quality.py       无模型质量检查（禁用词 / 绝对化表述）
 │   ├── clients/
-│   │   ├── base.py          LLMClient / ImageClient 协议
+│   │   ├── base.py          LLMClient / ImageClient / OCRClient 协议
 │   │   ├── llm.py           OpenAI 兼容实现 + 演示实现
-│   │   ├── image.py         图像实现 + 演示实现
+│   │   ├── image.py         图像实现 + 演示实现 + PNG 占位图渲染
+│   │   ├── image_source.py  图片读取与解码（OCR 与品牌色校验共用）
+│   │   ├── ocr.py           rapidocr 实现 + 不可用占位实现
 │   │   ├── http_retry.py    共享重试/退避
-│   │   └── factory.py       Provider 注册表
+│   │   └── factory.py       Provider 注册表（LLM / 图像 / OCR）
 │   ├── platforms/specs.py   平台规格注册表
 │   └── storage/
-│       ├── base.py          CampaignRepository 协议
-│       └── json_repo.py     JSON 实现（原子写）
+│       ├── base.py          CampaignRepository 协议 + 共享 id 校验
+│       ├── json_repo.py     JSON 实现（原子写）
+│       ├── sqlite_repo.py   SQLite 实现
+│       └── tasks.py         异步任务状态表
 ├── static/                  原生前端
-├── tests/                   125 项测试
+├── tests/                   测试套件
 ├── scripts/smoke_test.py    不依赖 pytest 的端到端检查
 └── docs/
     ├── ARCHITECTURE.md      本文
@@ -153,13 +183,55 @@ return "1024x1024"     # 未知平台被静默当成方图
 会让演示界面看起来像坏了。现在字数上限作为 `title_max_chars` **随素材下发**，
 由前端展示为 `标题 17/12 字（偏长）`，`warnings` 只保留真正的降级事件。
 
+### 6. 确定性评审不做成 Agent（图文评审 / 品牌评分）
+
+`app/agents/reviewer.py` 的注释曾建议「新增一个 Agent 实现图片级评审」，实际
+实现刻意没那样做：`BaseAgent` 的契约是**拿 LLM 生成结构化输出**，而图文评审
+读像素、读 OCR 结果、按阈值判定，全程不碰模型。硬塞进去会得到一个不调 LLM 的
+Agent，白白浪费 `base.py` 的降级与容错解析机制，也会让「Agent 都要访问模型」
+这条心智失效。
+
+它因此落在 `pipeline/vision_review.py`，与 `AssetComposer` 平级——两者都是
+**确定性计算**：给定输入必然得到同一输出，可以放心写单元测试。V0.4 的
+品牌一致性评分（`pipeline/brand_review.py`）遵循同一条规则。
+
+顺序上它们必须排在 `composer` **之后**（评的是成品），而 LLM 评审 Agent 排在
+`composer` 之前（评的是文本方案）。这也解释了为什么最终响应里有**三套并列的
+评分**：
+
+| 字段 | 来源 | 评什么 |
+|---|---|---|
+| `score` | LLM 评审 Agent | 文本方案的四个维度 |
+| `vision` | OCR + 阈值 | 图里的字清不清楚、文案上没上到图上 |
+| `brand` | 规则 + 像素 | 有没有守住品牌档案的约束 |
+
+合并不了：来源不同，合并后「分数掉了」就无法归因到是模型变差、出图变差，
+还是品牌档案被违反。
+
+**评分之外还有一个共同的表达约定：没评就说没评。** `vision.ocr_available`
+和 `brand.available` 为 `false` 时表示「这次没有条件评」，而不是「评下来很差」。
+用一个 0 分去表达「没评」，会被读成完全相反的结论。
+
+### 7. OCR 是可选依赖，缺了要如实说「没评」
+
+LLM 与图像都有远程实现可退化，**OCR 没有**：本机装了 rapidocr 才有。
+所以 `build_ocr_client` 在缺依赖时返回 `NullOCRClient`，评审据此产出
+`ocr="unavailable"` 的报告，而不是一堆 0 分——0 分会被读成「图片质量很差」，
+那是错误信息。
+
+同理，`unavailable`（这个后端做不了，例如输入是 SVG）与 `failed`（这次没读到，
+例如文件缺失）在 `OCRResult.status` 里是分开的两件事。
+
 ## 四、扩展点
 
 | 想做的事 | 改哪里 | 不用碰 |
 |---|---|---|
 | 加一个 Agent | 新建 `agents/xxx.py` + 编排器加一行 | 其他 Agent |
 | 加平台 | `platforms/specs.py` 加一行 | 任何判断逻辑 |
-| 接本地模型 / ComfyUI | `register_llm_provider(...)` + `.env` 切 provider | Agent、流水线 |
+| 换 LLM / 图像 Provider | `register_llm_provider(...)` + `.env` 切 provider | Agent、流水线 |
+| 换 OCR 后端 | `register_ocr_provider(...)` + `.env` 切 `OCR_BACKEND` | 评审逻辑、流水线 |
+| 调图文评审阈值 | `app/pipeline/vision_review.py` 的构造参数（由 `.env` 下发） | OCR 客户端 |
+| 调品牌评分阈值 | `app/pipeline/brand_review.py` 的构造参数（由 `.env` 下发） | OCR 客户端、评审逻辑 |
 | 换存储到 SQLite | 实现 `CampaignRepository` 三个方法，改 `bootstrap.py` | API、Agent |
 | 加接口 | `api/routes/` 新文件 + `router.py` include | 既有路由 |
 | 换前端框架 | 只要保持 API 契约（见 `test_api.py`） | 后端全部 |
@@ -231,14 +303,22 @@ class BrandAgent(BaseAgent[BrandOutput]):
 - 无健康信息 → `/api/health` 报告当前生效的 provider 与降级原因（不含密钥）
 
 **质量**
-- 无测试 → 125 项测试 + 独立冒烟脚本
+- 无测试 → 完整测试套件 + 独立冒烟脚本
 - 字段名 `copy` 遮蔽 `BaseModel.copy` → 别名 `copy` + 字段名 `copy_text`（对外不变）
 
 ## 七、已知边界
 
-以下能力暂未纳入 V1.0 演示版：
+1. **图文评审依赖可选依赖**。OCR 用 rapidocr（见 `requirements-ocr.txt`），
+   未安装时 `vision` 会如实标记 `ocr="unavailable"`，流程照常但读不到字。
+2. **OCR 只判断客观项**。字够不够大、对比度够不够、关键文案在不在图上——
+   它不评价排版美观、配色协调这类主观质量。
+3. **`vision` / `brand` 已在前端展示**：结果页顶部是三块评分卡
+   （文本方案 / 图文评审 / 品牌一致性），每个素材卡还带该平台自己的图文评审
+   详情（可读性、一致性、最小字号、对比度、图上识别到的文字）。
+   未评时显示「未评」并说明原因，**不会显示成 0 分** —— 0 会被读成
+   「质量很差」，那是相反的结论。
+4. **异步执行不等于分布式队列**。任务状态在 SQLite 中持久化，但执行仍由单个应用进程承载。
+5. **真实模型质量与耗时**取决于所配置 Provider；Demo Mode 只用于流程演示。
 
-1. **图像质量评估仍是规则级**。OCR 可读性和图文一致性需要额外视觉模型或 OCR 能力。
-2. **无鉴权**。接口开放，仅适合本地或可信内网演示。
-3. **异步执行不等于分布式队列**。任务状态在 SQLite 中持久化，但执行仍由单个应用进程承载。
-4. **真实模型质量与耗时**取决于所配置 Provider；Demo Mode 只用于流程演示。
+> 用户鉴权已实现（`app/auth.py` + `/api/auth/*`，业务接口要求 Bearer Token），
+> 不再是边界项。

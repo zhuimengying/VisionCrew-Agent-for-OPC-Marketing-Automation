@@ -23,6 +23,15 @@ def format_request(request: CampaignRequest) -> str:
             f"品牌调性：{request.brand_tone}",
             f"投放平台：{', '.join(request.platforms)}",
             f"营销目标：{request.goal}",
+            f"活动周期：{request.campaign_start or '待补充'} 至 {request.campaign_end or '待补充'}",
+            f"投放预算：{request.budget or '待补充'} {request.currency}",
+            f"产品价格：{request.product_price or '待补充'}",
+            f"可接受获客成本：{request.max_cac or '待补充'}",
+            f"促销边界：{request.promotion_constraints or '待补充，不能自行承诺优惠'}",
+            f"目标地区：{request.target_region or '待补充'}",
+            f"当前基线：{request.baseline or '待补充'}",
+            f"成交渠道：{request.conversion_channel or '待补充'}",
+            f"主要转化动作：{request.primary_conversion or '待补充'}",
             f"品牌档案：{as_json(request.brand_profile.model_dump())}",
         ]
     )
