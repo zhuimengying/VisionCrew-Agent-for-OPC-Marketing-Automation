@@ -72,6 +72,15 @@ class AuthStore:
         token = secrets.token_urlsafe(32)
         expires = datetime.now() + timedelta(hours=self._token_hours)
         with sqlite3.connect(self._path) as db:
+            # 顺手清掉过期会话。没有这一步，auth_sessions 就只增不减 ——
+            # resolve() 会正确拒绝过期 token，但行会一直留在表里。
+            # 放在登录路径上是刻意的：这里本来就是低频写操作，
+            # 不值得为一个清理动作引入后台任务。
+            # 字符串比较成立是因为写入统一用 isoformat()，同格式下字典序即时间序。
+            db.execute(
+                "DELETE FROM auth_sessions WHERE expires_at <= ?",
+                (datetime.now().isoformat(),),
+            )
             db.execute(
                 "INSERT INTO auth_sessions VALUES (?, ?, ?)",
                 (hashlib.sha256(token.encode()).hexdigest(), row[0], expires.isoformat()),
