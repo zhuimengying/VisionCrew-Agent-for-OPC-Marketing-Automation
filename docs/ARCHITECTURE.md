@@ -118,7 +118,7 @@ visioncrew/
 │       ├── sqlite_repo.py   SQLite 实现
 │       └── tasks.py         异步任务状态表
 ├── static/                  原生前端
-├── tests/                   373 项测试
+├── tests/                   测试套件
 ├── scripts/smoke_test.py    不依赖 pytest 的端到端检查
 └── docs/
     ├── ARCHITECTURE.md      本文
@@ -303,7 +303,7 @@ class BrandAgent(BaseAgent[BrandOutput]):
 - 无健康信息 → `/api/health` 报告当前生效的 provider 与降级原因（不含密钥）
 
 **质量**
-- 无测试 → 373 项测试 + 独立冒烟脚本
+- 无测试 → 完整测试套件 + 独立冒烟脚本
 - 字段名 `copy` 遮蔽 `BaseModel.copy` → 别名 `copy` + 字段名 `copy_text`（对外不变）
 
 ## 七、已知边界
