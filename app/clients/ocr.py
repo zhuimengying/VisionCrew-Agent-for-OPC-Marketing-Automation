@@ -260,8 +260,12 @@ class RapidOCRClient:
                 self._import_error = f"导入 rapidocr 失败：{type(exc).__name__}: {exc}"
                 raise _EngineUnavailable(self._import_error) from exc
             try:
-                _quiet_rapidocr_logs()
                 self._engine = RapidOCR()
+                # **必须放在构造之后**：RapidOCR() 内部会重建 logger 并把级别设回
+                # INFO，先降噪会被它覆盖掉。实测顺序：
+                #   import 后=20(INFO) → 降噪后=30(WARNING) → 构造后=20(INFO)
+                # 于是首次推理装载模型时又会刷一屏 INFO。
+                _quiet_rapidocr_logs()
             except Exception as exc:  # noqa: BLE001
                 self._import_error = f"初始化 rapidocr 失败：{type(exc).__name__}: {exc}"
                 raise _EngineUnavailable(self._import_error) from exc
@@ -278,7 +282,12 @@ class RapidOCRClient:
 
 
 def _quiet_rapidocr_logs() -> None:
-    """rapidocr 默认把每个模型的装载都打到 INFO，演示时非常吵。"""
+    """rapidocr 默认把每个模型的装载都打到 INFO，演示时非常吵。
+
+    **调用时机有约束**：必须在 `RapidOCR()` 构造之后调用。构造函数内部会重建
+    这个 logger 并把级别设回 INFO，放在构造之前会被直接覆盖掉
+    （实测：import 后 20 → 降噪后 30 → 构造后又是 20）。
+    """
     try:
         import logging
 

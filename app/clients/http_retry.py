@@ -20,9 +20,13 @@ from app.logging_setup import get_logger
 logger = get_logger(__name__)
 
 #: 这些状态码值得重试：限流、超时类、服务端临时故障。
-#: 刻意**不含** 400/401/403/404 —— 重试改变不了鉴权或参数错误，
-#: 只会让用户多等几个退避周期。
-RETRYABLE_STATUS: frozenset[int] = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
+#:
+#: 刻意**不含**：
+#: - 400/401/403/404 —— 重试改变不了鉴权或参数错误；
+#: - 409 Conflict —— 同一份请求重发还是冲突，和上面属于同一类
+#:   （原来把 409 列进了可重试，与本条理由自相矛盾）；
+#: 否则只会让用户多等几个退避周期才看到同一个错误。
+RETRYABLE_STATUS: frozenset[int] = frozenset({408, 425, 429, 500, 502, 503, 504})
 
 _BASE_DELAY_SECONDS = 0.5
 _MAX_DELAY_SECONDS = 8.0

@@ -9,7 +9,7 @@
 |---|---|
 | 版本 | v1.0.0（最终演示版） |
 | Python | 3.10+（已在 3.13.13 验证） |
-| 测试 | 324 项，全离线，不需要密钥 |
+| 测试 | 全离线，不需要密钥 |
 | 特色 | 无 API Key 也能跑通完整流程（自动降级为演示数据） |
 
 > **新成员请依次读完第一、二、三节**，之后即可开工。
@@ -61,7 +61,7 @@ cp .env.example .env        # Windows PowerShell: Copy-Item .env.example .env
 **验证环境是否正常**（改完代码先跑这个）：
 
 ```bash
-python -m pytest -p no:cacheprovider     # 324 项测试，应全绿
+python -m pytest -p no:cacheprovider     # 全部测试，应全绿
 python scripts/smoke_test.py             # 端到端冒烟，不需要 pytest
 ```
 
@@ -473,7 +473,7 @@ curl -X POST http://127.0.0.1:8000/api/campaigns/generate \
 ## 七、测试
 
 ```bash
-python -m pytest -p no:cacheprovider     # 全部（324 项）
+python -m pytest -p no:cacheprovider     # 全部
 python -m pytest tests/test_agents.py    # 单个文件
 python -m pytest -k "composer"           # 按关键字
 python scripts/smoke_test.py             # 端到端冒烟，不需要 pytest
@@ -513,9 +513,9 @@ pytest 写缓存目录失败的警告。普通环境可以不加。
 | V0.1 | 最小可运行原型：FastAPI + 五 Agent 串行 + 演示模式 + 静态前端 | ✅ |
 | V0.2 | 接入真实图像生成 API，多平台尺寸，三态图片状态 | ✅ |
 | V0.3 | 评审与自优化闭环：多维评分、OCR 文字可读性、图文一致性 | ✅ |
-| V0.4 | 品牌档案与平台适配：品牌色/禁用词、四平台模板、品牌一致性评分 | ✅ 后端 |
-| V1.0 | 历史管理、异步任务、SQLite、用户鉴权、导出、发布检查 | ✅ 当前 |
-| 后续 | 分布式任务队列；`vision` / `brand` 的前端展示区块；品牌档案配置页 | 规划中 |
+| V0.4 | 品牌档案与平台适配：品牌色/禁用词、四平台模板、品牌一致性评分 | ✅ |
+| V1.0 | 历史管理、异步任务、SQLite、用户鉴权、导出、结果页图文/品牌展示、发布检查 | ✅ 当前 |
+| 后续 | 分布式任务队列；品牌档案配置页；演示样例与预置产品；前端自动化测试；答辩与论文材料 | 规划中 |
 
 详见 [`docs/ITERATION_PLAN.md`](docs/ITERATION_PLAN.md)。
 
