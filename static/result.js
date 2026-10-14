@@ -10,34 +10,7 @@
  *    negative_prompt 这类术语）收进默认折叠的「生成过程」。
  */
 
-const TOKEN_KEY = "visioncrew_access_token";
-const token = localStorage.getItem(TOKEN_KEY);
-
 const statusEl = document.querySelector("#result-status");
-
-if (!token) {
-  // 未登录：跳登录页并且不再往下执行，否则会在跳转前发出一串无令牌请求
-  window.location.replace("/login.html");
-} else {
-  load();
-}
-
-// 这两个刻意用**函数声明**而不是 `const` 箭头函数：load() 在文件上方就会被调用，
-// 而 const 存在暂时性死区——写成箭头函数会得到
-// 「Cannot access 'api' before initialization」，整页什么都渲染不出来。
-function el(tag, cls, text) {
-  const node = document.createElement(tag);
-  if (cls) node.className = cls;
-  if (text !== undefined && text !== null) node.textContent = String(text);
-  return node;
-}
-
-function api(url, options = {}) {
-  return fetch(url, {
-    ...options,
-    headers: {...(options.headers || {}), Authorization: `Bearer ${token}`},
-  });
-}
 
 // ---------------------------------------------------------------------------
 // 文案映射：把内部字段名与枚举值换成中文
@@ -115,27 +88,27 @@ function contrastText(value) {
  * :param issues: 需要提醒的问题列表（可省略）
  */
 function scoreCard(title, score, rows = [], note = "", issues = []) {
-  const card = el("div", "score-card");
-  const head = el("div", "score-head");
-  head.append(el("span", null, title));
-  head.append(el("strong", null, score));
+  const card = VC.el("div", "score-card");
+  const head = VC.el("div", "score-head");
+  head.append(VC.el("span", null, title));
+  head.append(VC.el("strong", null, score));
   card.append(head);
 
-  if (note) card.append(el("p", "review-note", note));
+  if (note) card.append(VC.el("p", "review-note", note));
 
   if (rows.length) {
-    const list = el("ul", "metric-list");
+    const list = VC.el("ul", "metric-list");
     for (const [name, value] of rows) {
-      const item = el("li");
-      item.append(el("span", null, name), el("b", null, value));
+      const item = VC.el("li");
+      item.append(VC.el("span", null, name), VC.el("b", null, value));
       list.append(item);
     }
     card.append(list);
   }
 
   if (issues.length) {
-    const list = el("ul", "issue-list");
-    for (const issue of issues) list.append(el("li", null, issue));
+    const list = VC.el("ul", "issue-list");
+    for (const issue of issues) list.append(VC.el("li", null, issue));
     card.append(list);
   }
   return card;
@@ -152,7 +125,7 @@ async function load() {
     return;
   }
   try {
-    const response = await api(`/api/campaigns/${encodeURIComponent(id)}`);
+    const response = await VC.apiFetch(`/api/campaigns/${encodeURIComponent(id)}`);
     if (!response.ok) throw new Error("结果不存在或无权访问");
     render(await response.json());
   } catch (error) {
@@ -244,17 +217,17 @@ function renderAssets(result) {
   host.replaceChildren();
   const entries = Object.entries(result.final_assets || {});
   if (!entries.length) {
-    host.append(el("p", "muted", "没有生成任何素材"));
+    host.append(VC.el("p", "muted", "没有生成任何素材"));
     return;
   }
 
   for (const [platform, asset] of entries) {
-    const card = el("article", "card asset-card");
-    card.append(el("h3", null, platform));
+    const card = VC.el("article", "card asset-card");
+    card.append(VC.el("h3", null, platform));
 
     const image = asset.image?.image_url || asset.image?.fallback_image_url;
     if (image) {
-      const img = el("img", "asset-image");
+      const img = VC.el("img", "asset-image");
       img.src = image;
       img.alt = `${platform} 营销素材`;
       img.loading = "lazy";
@@ -266,14 +239,14 @@ function renderAssets(result) {
     }
 
     card.append(
-      el("p", null, `标题：${asset.headline || "暂无"}`),
-      el("p", null, `文案：${asset.copy || asset.copy_text || "暂无"}`),
-      el("p", null, `行动按钮：${asset.cta || "暂无"}`),
-      el("small", null,
+      VC.el("p", null, `标题：${asset.headline || "暂无"}`),
+      VC.el("p", null, `文案：${asset.copy || asset.copy_text || "暂无"}`),
+      VC.el("p", null, `行动按钮：${asset.cta || "暂无"}`),
+      VC.el("small", null,
         `尺寸 ${asset.size || "未知"} · ${
           IMAGE_STATUS_LABELS[asset.image?.status] || asset.image?.status || "状态未知"}`),
     );
-    if (asset.image?.error) card.append(el("p", "error-text", asset.image.error));
+    if (asset.image?.error) card.append(VC.el("p", "error-text", asset.image.error));
 
     const review = asset.vision;
     if (review) {
@@ -296,8 +269,8 @@ function renderAssets(result) {
       } else {
         lines.push(`图文评审：识别失败（${review.ocr_error || "原因未知"}）`);
       }
-      const block = el("div", "asset-review");
-      for (const line of lines) block.append(el("p", null, line));
+      const block = VC.el("div", "asset-review");
+      for (const line of lines) block.append(VC.el("p", null, line));
       card.append(block);
     }
 
@@ -312,10 +285,10 @@ function renderWarnings(result) {
 
   // 用列表而不是 join("；")：警告文案里本身就可能带「；」，
   // 拼成一段之后读者分不清有几条。
-  const card = el("div", "warning-card");
-  card.append(el("strong", null, `需要注意（${result.warnings.length} 条）`));
-  const list = el("ul");
-  for (const item of result.warnings) list.append(el("li", null, item));
+  const card = VC.el("div", "warning-card");
+  card.append(VC.el("strong", null, `需要注意（${result.warnings.length} 条）`));
+  const list = VC.el("ul");
+  for (const item of result.warnings) list.append(VC.el("li", null, item));
   card.append(list);
   host.append(card);
 }
@@ -325,38 +298,38 @@ function renderProcess(result) {
   const host = document.querySelector("#steps");
   host.replaceChildren();
   for (const step of result.steps || []) {
-    const card = el("article", "card");
+    const card = VC.el("article", "card");
     card.append(
-      el("h3", null, step.title || step.agent),
-      el("small", "muted",
+      VC.el("h3", null, step.title || step.agent),
+      VC.el("small", "muted",
         step.degraded
           ? "该步骤调模型失败，用的是兜底内容"
           : `已完成${step.elapsed_ms ? ` · ${step.elapsed_ms} ms` : ""}`),
     );
     for (const [key, value] of Object.entries(step.output || {})) {
-      card.append(el("p", null, `${FIELD_LABELS[key] ?? key}：${formatValue(value)}`));
+      card.append(VC.el("p", null, `${FIELD_LABELS[key] ?? key}：${formatValue(value)}`));
     }
-    if (step.error) card.append(el("p", "error-text", `降级原因：${step.error}`));
+    if (step.error) card.append(VC.el("p", "error-text", `降级原因：${step.error}`));
     host.append(card);
   }
-  if (!(result.steps ?? []).length) host.append(el("p", "muted", "没有步骤记录"));
+  if (!(result.steps ?? []).length) host.append(VC.el("p", "muted", "没有步骤记录"));
 }
 
 function renderActions(result) {
   const host = document.querySelector("#actions");
   host.replaceChildren();
   if (!result?.id) return;
-  const button = el("button", "secondary-button", "导出 Markdown");
+  const button = VC.el("button", "secondary-button", "导出 Markdown");
   button.type = "button";
   button.addEventListener("click", async () => {
     button.disabled = true;
     try {
-      const response = await api(`/api/campaigns/${encodeURIComponent(result.id)}/export`);
+      const response = await VC.apiFetch(`/api/campaigns/${encodeURIComponent(result.id)}/export`);
       // 不检查 ok 的话，401/500 的错误响应会被原样存成 .md 文件
       if (!response.ok) throw new Error(`导出失败：HTTP ${response.status}`);
       const blob = await response.blob();
       const url = URL.createObjectURL(blob);
-      const link = el("a");
+      const link = VC.el("a");
       link.href = url;
       link.download = `${result.id}.md`;
       document.body.append(link);
@@ -371,4 +344,13 @@ function renderActions(result) {
     }
   });
   host.append(button);
+}
+
+// ---- 启动 ----
+// 放在文件最底部是刻意的：上面用 const 取的元素引用此时都已初始化，
+// 不会出现「函数已提升、但它依赖的 const 还在暂时性死区」的问题 ——
+// 这里踩过一次坑：守卫写在顶部时 load() 会先于 el/api 的 const 执行，
+// 得到「Cannot access 'api' before initialization」，整页什么都不渲染。
+if (!VC.requireAuth()) {
+  load();
 }

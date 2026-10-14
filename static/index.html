@@ -92,8 +92,8 @@
         </div>
         <!--
           结果展示已搬到 /result.html，所以这里只留错误提示。
-          原先这个面板挂着 `index-output-panel`（CSS 里是 display:none），
-          把 #status 与错误提示一起藏掉了——生成失败时界面上毫无反应。
+          注意这个面板**不能**再被任何 display:none 规则藏起来：
+          那样会连带把 #status 与错误提示一起藏没，生成失败时界面上毫无反应。
         -->
         <div id="error-box"></div>
         <section class="history-section">
@@ -105,6 +105,8 @@
         </section>
       </section>
     </main>
+
+    <script src="/shared.js"></script>
 
     <script src="/app.js"></script>
   </body>

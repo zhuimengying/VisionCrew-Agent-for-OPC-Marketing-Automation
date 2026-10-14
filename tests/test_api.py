@@ -542,7 +542,7 @@ class TestStaticAndRouting:
         assert response.status_code == 200
         assert "创视 Agent" in response.text
 
-    @pytest.mark.parametrize("asset", ["/styles.css", "/app.js", "/result.html", "/result.js", "/profile.html", "/profile.js"])
+    @pytest.mark.parametrize("asset", ["/styles.css", "/app.js", "/result.html", "/result.js", "/profile.html", "/profile.js", "/shared.js"])
     async def test_serves_assets(self, client: httpx.AsyncClient, asset: str) -> None:
         assert (await client.get(asset)).status_code == 200
 
@@ -560,21 +560,51 @@ class TestStaticAndRouting:
 
     async def test_frontend_exposes_auth_controls(self, client: httpx.AsyncClient) -> None:
         page = (await client.get("/")).text
-        script = (await client.get("/app.js")).text
+        shared = (await client.get("/shared.js")).text
         login_page = (await client.get("/login.html")).text
         login_script = (await client.get("/login.js")).text
         assert 'id="auth-form"' in login_page
         assert "/api/auth/login" in login_script
         assert "/api/auth/register" in login_script
-        assert "Authorization" in script
-        assert "localStorage" in script
+        # 带令牌请求与令牌读写集中在 shared.js —— 原先各页面各抄一份，
+        # 于是修 bug 时必然漏掉某一份（真实发生过两次）。
+        assert "Authorization" in shared
+        assert "localStorage" in shared
         assert "placeholder=" in page
+
+    @pytest.mark.parametrize(
+        ("page", "script"),
+        [
+            ("/", "/app.js"),
+            ("/login.html", "/login.js"),
+            ("/register.html", "/login.js"),
+            ("/profile.html", "/profile.js"),
+            ("/result.html", "/result.js"),
+        ],
+    )
+    async def test_pages_load_shared_module_before_page_script(
+        self, client: httpx.AsyncClient, page: str, script: str
+    ) -> None:
+        """`shared.js` 必须先于页面脚本引入。
+
+        页面脚本在**顶层**就会用到 `VC`（元素引用之后的启动块），
+        顺序反了会得到「VC is not defined」，整页什么都不工作。
+        """
+        html = (await client.get(page)).text
+        assert 'src="/shared.js"' in html, f"{page} 没有引入 shared.js"
+        assert html.index('src="/shared.js"') < html.index(f'src="{script}"'), (
+            f"{page} 里 shared.js 必须排在 {script} 之前"
+        )
 
     async def test_frontend_uses_separate_result_page(self, client: httpx.AsyncClient) -> None:
         page = (await client.get("/")).text
         script = (await client.get("/app.js")).text
         result_script = (await client.get("/result.js")).text
-        assert "index-output-panel" in page
+        # 这个面板曾被一条 display:none 规则整个藏掉，连 #status 与错误提示
+        # 一起藏没 —— 生成失败时界面上毫无反应。断言它现在是可见的。
+        assert "index-output-panel" not in page
+        assert 'id="error-box"' in page
+        assert 'id="status"' in page
         assert "result.html?id=" in script
         assert "form.hidden = false" in script
         assert "JSON.stringify" not in result_script
@@ -584,11 +614,14 @@ class TestStaticAndRouting:
         page = (await client.get("/")).text
         profile = (await client.get("/profile.html")).text
         profile_script = (await client.get("/profile.js")).text
+        shared = (await client.get("/shared.js")).text
         assert "/profile.html" in page
         assert "退出/切换账号" in page
         assert "我的历史记录" in profile
         assert "/api/auth/me" in profile_script
-        assert "localStorage.removeItem" in profile_script
+        # 清 token 的实现集中在 shared.js，profile.js 通过 VC.clearToken() 调用
+        assert "localStorage.removeItem" in shared
+        assert "VC.clearToken()" in profile_script
 
     async def test_api_prefix_not_swallowed_by_static_mount(
         self,
