@@ -24,6 +24,8 @@ const refreshHistoryButton = document.querySelector("#refresh-history");
 const asyncButton = document.querySelector("#async-generate");
 const logoutButton = document.querySelector("#logout-button");
 const accountName = document.querySelector("#account-name");
+const brandColorsEl = document.querySelector("#brand-colors");
+const addBrandColorButton = document.querySelector("#add-brand-color");
 
 /** 异步任务的轮询参数。
  *
@@ -54,9 +56,26 @@ function startWorkbench() {
   if (form) form.addEventListener("submit", submitCampaign);
   if (asyncButton) asyncButton.addEventListener("click", runAsyncGeneration);
   if (refreshHistoryButton) refreshHistoryButton.addEventListener("click", loadHistory);
+  if (addBrandColorButton) addBrandColorButton.addEventListener("click", addBrandColor);
 
   loadPlatforms();
   loadHistory();
+}
+
+function addBrandColor(value = "#276749") {
+  if (!brandColorsEl) return;
+  const row = VC.el("div", "brand-color-row");
+  const color = document.createElement("input");
+  color.type = "color";
+  color.name = "brand_color";
+  color.setAttribute("aria-label", `品牌色 ${brandColorsEl.children.length + 1}`);
+  color.value = value;
+  color.title = "选择品牌色";
+  const remove = VC.el("button", "remove-color-button", "移除");
+  remove.type = "button";
+  remove.addEventListener("click", () => row.remove());
+  row.append(color, remove);
+  brandColorsEl.append(row);
 }
 
 /** 统一的错误展示。原来三处各写一遍 `errorEl.replaceChildren(...)`。 */
@@ -81,14 +100,23 @@ function formPayload() {
     platforms: String(data.get("platforms") || "")
       .split(",").map((item) => item.trim()).filter(Boolean),
     goal: String(data.get("goal") || ""),
+    campaign_start: String(data.get("campaign_start") || ""),
+    campaign_end: String(data.get("campaign_end") || ""),
+    budget: String(data.get("budget") || ""),
+    currency: String(data.get("currency") || "人民币"),
+    product_price: String(data.get("product_price") || ""),
+    max_cac: String(data.get("max_cac") || ""),
+    promotion_constraints: String(data.get("promotion_constraints") || ""),
+    target_region: String(data.get("target_region") || ""),
+    baseline: String(data.get("baseline") || ""),
+    conversion_channel: String(data.get("conversion_channel") || ""),
+    primary_conversion: String(data.get("primary_conversion") || ""),
     // 用 `|| ""` 兜底而不是直接透传：字段一旦从表单里移除，
     // `data.get()` 会返回 null，而 null 会被后端判为 422。
     brand_profile: {
       name: String(data.get("brand_name") || ""),
-      // 品牌色：非法值后端会忽略（parse_hex_color 返回 None），
-      // 所以这里不做校验，写错不会让整次生成失败。
-      colors: String(data.get("brand_colors") || "")
-        .split(",").map((item) => item.trim()).filter(Boolean),
+      colors: [...document.querySelectorAll('input[name="brand_color"]')]
+        .map((input) => input.value).filter(Boolean),
       preferred_words: String(data.get("preferred_words") || "")
         .split(",").map((item) => item.trim()).filter(Boolean),
       forbidden_words: String(data.get("forbidden_words") || "")

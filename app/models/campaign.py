@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models.agents import ReviewOutput
+from app.models.agents import MarketingPlan, ReviewOutput
 from app.models.assets import PlatformAsset
 from app.models.brand import BrandConsistency
 from app.models.vision import VisionReview
@@ -36,6 +36,17 @@ class CampaignRequest(BaseModel):
         min_length=1,
     )
     goal: str = Field("提升转化", max_length=120)
+    campaign_start: str = Field("", max_length=30)
+    campaign_end: str = Field("", max_length=30)
+    budget: str = Field("", max_length=80)
+    currency: str = Field("人民币", max_length=20)
+    product_price: str = Field("", max_length=80)
+    max_cac: str = Field("", max_length=80)
+    promotion_constraints: str = Field("", max_length=500)
+    target_region: str = Field("", max_length=200)
+    baseline: str = Field("", max_length=500)
+    conversion_channel: str = Field("", max_length=200)
+    primary_conversion: str = Field("", max_length=120)
     brand_profile: BrandProfile = Field(default_factory=BrandProfile)
 
     @field_validator("platforms", mode="after")
@@ -94,6 +105,8 @@ class CampaignResponse(BaseModel):
     request: CampaignRequest
     steps: list[AgentStep] = Field(default_factory=list)
     final_assets: dict[str, PlatformAsset] = Field(default_factory=dict)
+    #: 面向执行者的营销计划；默认值保证旧历史记录仍可读取。
+    marketing_plan: MarketingPlan = Field(default_factory=MarketingPlan)
     #: 沿用原接口字段名 `score`，前端无需改动
     score: ReviewOutput = Field(default_factory=ReviewOutput)
     #: V0.3 的图文评审汇总（可读性 + 图文一致性）。

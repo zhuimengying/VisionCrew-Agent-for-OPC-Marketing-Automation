@@ -45,7 +45,9 @@ def make_asset(
     cta: str = "立即购买",
     image_url: str | None = _DEMO_IMAGE,
     fallback_url: str | None = None,
+    image_status: str | None = None,
 ) -> PlatformAsset:
+    status = image_status or ("success" if image_url else "failed")
     return PlatformAsset(
         platform=platform,
         size="1024x1536",
@@ -53,7 +55,7 @@ def make_asset(
         copy_text="正文内容",
         cta=cta,
         image=ImageAsset(
-            status="demo" if image_url else "failed",
+            status=status,
             image_url=image_url,
             source="demo",
             fallback_image_url=fallback_url,
@@ -368,18 +370,32 @@ class TestVisionReviewerReview:
         assets = {"小红书": make_asset(image_url=None, fallback_url=None)}
         review = await reviewer.review(ctx, assets)
 
-        assert review.platforms["小红书"].ocr == "unavailable"
-        assert "没有可评审的图片" in (review.platforms["小红书"].ocr_error or "")
+        assert review.platforms == {}
+        assert assets["小红书"].vision is None
 
-    async def test_failed_image_still_reviews_the_fallback(self) -> None:
-        """生成失败时使用者看到的是占位图，评它比直接说「没有图」有用。"""
+    async def test_demo_image_is_reviewed(self) -> None:
+        """内置演示图也应调用 OCR，方便验证图文检查链路。"""
         ocr = StubOCRClient(regions=[make_region("轻量便携咖啡杯", height_ratio=0.06, contrast=9.0)])
+        reviewer = VisionReviewer(ocr)
+        ctx = make_context()
+        assets = {"小红书": make_asset(image_status="demo")}
+        review = await reviewer.review(ctx, assets)
+
+        assert review.platforms["小红书"].ocr == "ok"
+        assert assets["小红书"].vision is not None
+        assert ocr.requests[0].image_url == _DEMO_IMAGE
+        assert any("图文评审" in warning for warning in ctx.warnings)
+
+    async def test_failed_image_reviews_fallback(self) -> None:
+        """失败时的回退图也可做文字检查，但不冒充成功生成。"""
+        ocr = StubOCRClient(regions=[make_region("轻量便携咖啡杯")])
         reviewer = VisionReviewer(ocr)
         ctx = make_context()
         assets = {"小红书": make_asset(image_url=None, fallback_url=_DEMO_IMAGE)}
         review = await reviewer.review(ctx, assets)
 
         assert review.platforms["小红书"].ocr == "ok"
+        assert assets["小红书"].vision is not None
         assert ocr.requests[0].image_url == _DEMO_IMAGE
 
     async def test_client_exception_is_contained(self) -> None:
@@ -411,7 +427,7 @@ class TestVisionReviewerReview:
         }
         review = await reviewer.review(ctx, assets)
 
-        assert review.platforms["抖音"].ocr == "unavailable"
+        assert "抖音" not in review.platforms
         assert review.overall_score == 100
 
     async def test_ocr_backend_is_reported(self) -> None:

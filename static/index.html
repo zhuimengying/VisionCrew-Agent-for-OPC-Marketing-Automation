@@ -47,15 +47,31 @@
             营销目标
             <input name="goal" placeholder="例如：提升新品首购转化" />
           </label>
-          <p class="eyebrow form-section-title">品牌档案（可选，填了才会做品牌一致性评分）</p>
+          <p class="eyebrow form-section-title">营销执行数据（可选）</p>
+          <div class="form-grid">
+            <label>活动开始日期<input type="date" name="campaign_start" /></label>
+            <label>活动结束日期<input type="date" name="campaign_end" /></label>
+            <label>总预算<input name="budget" placeholder="例如：50000" /></label>
+            <label>币种<input name="currency" value="人民币" /></label>
+            <label>产品售价<input name="product_price" placeholder="例如：199 元/件" /></label>
+            <label>可接受获客成本<input name="max_cac" placeholder="例如：不超过 60 元/单" /></label>
+          </div>
+          <label>促销边界<input name="promotion_constraints" placeholder="例如：仅限满减，不提供赠品；或暂不促销" /></label>
+          <label>目标地区<input name="target_region" placeholder="例如：中国大陆一线及新一线城市" /></label>
+          <label>当前数据基线<textarea name="baseline" rows="3" placeholder="可填写已有曝光、访问、成交、转化率等；没有就留空"></textarea></label>
+          <label>成交渠道<input name="conversion_channel" placeholder="例如：天猫店铺、私域小程序、表单留资" /></label>
+          <label>主要转化动作<input name="primary_conversion" placeholder="例如：完成首购、提交咨询、留下联系方式" /></label>
+          <p class="eyebrow form-section-title">品牌档案（可选）</p>
           <label>
             品牌名称
             <input name="brand_name" placeholder="可选，例如：晨光实验室" />
           </label>
-          <label>
-            品牌色（十六进制，逗号分隔）
-            <input name="brand_colors" placeholder="可选，例如：#b04a1c,#276749" />
-          </label>
+          <fieldset class="brand-colors-fieldset">
+            <legend>品牌色</legend>
+            <div id="brand-colors" class="brand-colors-list"></div>
+            <button id="add-brand-color" class="secondary-button add-color-button" type="button">添加品牌色</button>
+            <p class="field-hint">可添加多个颜色，用于生成素材和品牌一致性检查。</p>
+          </fieldset>
           <label>
             品牌偏好词，用逗号分隔
             <input name="preferred_words" placeholder="可选，例如：轻便,保温" />

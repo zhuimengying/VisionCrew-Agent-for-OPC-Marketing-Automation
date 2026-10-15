@@ -157,6 +157,12 @@ form {
   gap: 16px;
 }
 
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
 label {
   display: grid;
   gap: 8px;
@@ -179,6 +185,59 @@ textarea {
 
 textarea {
   resize: vertical;
+}
+
+.brand-colors-fieldset {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  border: 1px solid #cfd8e6;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.brand-colors-fieldset legend {
+  padding: 0 4px;
+  color: #2d3748;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.brand-colors-list {
+  display: grid;
+  gap: 8px;
+}
+
+.brand-color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.brand-color-row input[type="color"] {
+  width: 48px;
+  height: 36px;
+  padding: 3px;
+  cursor: pointer;
+}
+
+.add-color-button,
+.remove-color-button {
+  width: fit-content;
+  padding: 8px 12px;
+}
+
+.remove-color-button {
+  border: 1px solid #d5a6a6;
+  background: #fff8f8;
+  color: #9b3d3d;
+}
+
+.field-hint {
+  margin: 0;
+  color: #647084;
+  font-size: 12px;
+  font-weight: 400;
 }
 
 button {
@@ -497,6 +556,65 @@ pre {
   font-size: 18px;
 }
 
+.marketing-plan-section {
+  border-bottom: 1px solid #e6ebf2;
+  padding-bottom: 24px;
+}
+
+.plan-overview {
+  border-left: 3px solid #276749;
+  padding: 4px 0 4px 16px;
+}
+
+.plan-overview h3 {
+  margin: 6px 0;
+  font-size: 20px;
+}
+
+.plan-overview p,
+.plan-meta {
+  margin: 6px 0;
+  color: #4a5568;
+  line-height: 1.65;
+}
+
+.plan-overview .plan-status {
+  color: #276749;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 20px 28px;
+  margin-top: 20px;
+}
+
+.plan-block {
+  min-width: 0;
+}
+
+.plan-block h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.plan-list,
+.plan-notes {
+  margin: 0;
+  padding-left: 18px;
+  color: #4a5568;
+  font-size: 13px;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+
+.plan-notes {
+  margin-top: 16px;
+  color: #7b5806;
+}
+
 /* 生成过程：默认折叠，避免五个 Agent 的原始产出淹没交付物 */
 .process-block {
   margin-top: 28px;
@@ -534,6 +652,12 @@ pre {
   margin: 8px 0 0;
   padding-top: 14px;
   border-top: 1px solid #e6ebf2;
+}
+
+@media (max-width: 520px) {
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 @media (max-width: 900px) {

@@ -42,9 +42,9 @@ const FIELD_LABELS = {
 
 /** 图片状态的中文名。`demo` 这种词对使用者没有意义。 */
 const IMAGE_STATUS_LABELS = {
-  success: "已生成真实图片",
-  demo: "演示占位图（未配置图像接口）",
-  failed: "生成失败",
+  success: "成品图片",
+  demo: "示例效果图（非真实生成）",
+  failed: "暂未生成图片",
 };
 
 /** 把任意输出值转成可读文本。
@@ -139,11 +139,77 @@ function render(result) {
       `${result.request.product_name} · 生成于 ${new Date(result.created_at).toLocaleString("zh-CN")}`;
   }
   renderSummary(result);
+  renderMarketingPlan(result.marketing_plan ?? {});
   renderIterations(result);
   renderAssets(result);
   renderWarnings(result);
   renderProcess(result);
   renderActions(result);
+}
+
+function planList(host, title, items, renderItem) {
+  const section = VC.el("section", "plan-block");
+  section.append(VC.el("h3", null, title));
+  if (!items.length) {
+    section.append(VC.el("p", "muted", "待补充"));
+  } else {
+    const list = VC.el("ul", "plan-list");
+    for (const value of items) {
+      const item = VC.el("li");
+      renderItem(item, value);
+      list.append(item);
+    }
+    section.append(list);
+  }
+  host.append(section);
+}
+
+function renderMarketingPlan(plan) {
+  const host = document.querySelector("#marketing-plan");
+  host.replaceChildren();
+
+  const overview = VC.el("div", "plan-overview");
+  const status = plan.status === "ready" ? "方案已生成" : "草案，待补齐关键经营数据";
+  overview.append(
+    VC.el("p", "plan-status", status),
+    VC.el("h3", null, plan.positioning || "定位待补充"),
+    VC.el("p", null, `营销目标：${plan.objective || "待补充"}`),
+    VC.el("p", null, `主要转化：${plan.primary_conversion || "待补充"}`),
+    VC.el("p", null, `核心信息：${plan.core_message || "待补充"}`),
+  );
+  host.append(overview);
+
+  const grid = VC.el("div", "plan-grid");
+  planList(grid, "目标受众", plan.audience_segments ?? [], (item, entry) => {
+    item.textContent = `${entry.name || "受众"}：需求 ${entry.need || "待补充"}；沟通 ${entry.message || "待补充"}；异议 ${entry.objection || "待补充"}；回应 ${entry.response || "待补充"}`;
+  });
+  planList(grid, "转化路径", plan.funnel ?? [], (item, entry) => {
+    item.textContent = `${entry.stage || "阶段"} / ${entry.channel || "渠道待定"}：${entry.action || "待补充"}；内容 ${entry.content || "待补充"}；观察 ${entry.metric || "待补充"}`;
+  });
+  planList(grid, "渠道打法", plan.channels ?? [], (item, entry) => {
+    item.textContent = `${entry.platform || "渠道"}：${entry.role || "角色待补充"}；内容 ${entry.content_pillar || "待补充"}；形式 ${entry.format || "待补充"}；频率 ${entry.cadence || "待补充"}；行动 ${entry.cta || "待补充"}。${entry.publish_notes || ""}`;
+  });
+  planList(grid, "执行排期", plan.schedule ?? [], (item, entry) => {
+    item.textContent = `${entry.period || "阶段"}：${entry.objective || "目标待补充"}；任务 ${(entry.tasks ?? []).join("、") || "待补充"}；交付 ${(entry.deliverables ?? []).join("、") || "待补充"}；负责人 ${entry.owner || "待指定"}`;
+  });
+  planList(grid, "预算分配", plan.budget_allocations ?? [], (item, entry) => {
+    item.textContent = `${entry.channel || "渠道待定"}：${entry.amount || "待补充"}；依据 ${entry.rationale || "待补充"}`;
+  });
+  planList(grid, "衡量指标", plan.kpis ?? [], (item, entry) => {
+    item.textContent = `${entry.name || "指标"}：${entry.definition || "待补充"}；目标 ${entry.target || "待补充"}；测量 ${entry.measurement || "待补充"}`;
+  });
+  host.append(grid);
+
+  const metadata = VC.el("p", "plan-meta");
+  metadata.textContent = `活动周期：${plan.campaign_period || "待补充"} · 总预算：${plan.budget_total || "待补充"}`;
+  host.append(metadata);
+
+  const notes = [...(plan.assumptions ?? []).map((value) => `待确认：${value}`), ...(plan.risks ?? []).map((value) => `风险：${value}`)];
+  if (notes.length) {
+    const noteList = VC.el("ul", "plan-notes");
+    for (const note of notes) noteList.append(VC.el("li", null, note));
+    host.append(noteList);
+  }
 }
 
 /** 三块评分概览。三者来源不同，所以并列展示而不是合成一个总分。 */
@@ -172,16 +238,8 @@ function renderSummary(result) {
         ["图文一致性", vision.consistency_score ?? "—"],
         ["识别到的平台", Object.keys(vision.platforms ?? {}).length],
       ],
-      `识别后端：${vision.ocr_backend || "未知"}`,
+      "图片文字与文案检查",
       vision.issues ?? [],
-    ));
-  } else {
-    host.append(scoreCard(
-      "图文评审",
-      "未评",
-      [],
-      "没有可用的 OCR 后端，这次没有检查图上的文字。" +
-      "装上后可用：pip install -r requirements-ocr.txt",
     ));
   }
 
@@ -246,11 +304,14 @@ function renderAssets(result) {
         `尺寸 ${asset.size || "未知"} · ${
           IMAGE_STATUS_LABELS[asset.image?.status] || asset.image?.status || "状态未知"}`),
     );
-    if (asset.image?.error) card.append(VC.el("p", "error-text", asset.image.error));
+    if (asset.image?.error) card.append(VC.el("p", "muted", "图片暂时无法生成，请稍后重试。"));
 
     const review = asset.vision;
     if (review) {
       const lines = [];
+      if (asset.image?.status !== "success") {
+        lines.push("示例图片文字检查（非真实生成成品评分）");
+      }
       if (review.ocr === "ok") {
         const read = review.readability ?? {};
         const consist = review.consistency ?? {};
@@ -265,9 +326,9 @@ function renderAssets(result) {
           lines.push(issue);
         }
       } else if (review.ocr === "unavailable") {
-        lines.push(`图文评审：未评（${review.ocr_error || "没有可用的 OCR 后端"}）`);
+        lines.push("图片文字检查暂不可用。");
       } else {
-        lines.push(`图文评审：识别失败（${review.ocr_error || "原因未知"}）`);
+        lines.push("图片文字检查未能完成。");
       }
       const block = VC.el("div", "asset-review");
       for (const line of lines) block.append(VC.el("p", null, line));
@@ -288,7 +349,12 @@ function renderWarnings(result) {
   const card = VC.el("div", "warning-card");
   card.append(VC.el("strong", null, `需要注意（${result.warnings.length} 条）`));
   const list = VC.el("ul");
-  for (const item of result.warnings) list.append(VC.el("li", null, item));
+  for (const item of result.warnings) {
+    const message = /rapidocr|OCR 后端|图文评审已跳过/i.test(item)
+      ? "图片文字检查暂不可用，其他生成内容不受影响。"
+      : item;
+    list.append(VC.el("li", null, message));
+  }
   card.append(list);
   host.append(card);
 }

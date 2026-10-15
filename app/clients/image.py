@@ -35,6 +35,10 @@ logger = get_logger(__name__)
 _SIZE_RE = re.compile(r"^\s*(\d{2,5})\s*[xX]\s*(\d{2,5})\s*$")
 _DEFAULT_SIZE = (1024, 1024)
 
+#: 下载服务商图片的超时。比生成超时短得多：这只是取一个几十 KB 的文件，
+#: 不应该和「等模型出图」共用一个宽松上限。
+_REMOTE_DOWNLOAD_TIMEOUT = 60.0
+
 
 def parse_size(size: str) -> tuple[int, int]:
     """解析 "1024x1536"。无法识别时回退到 1024x1024 而不是崩溃。"""
@@ -163,6 +167,7 @@ def _wrap_text(
 
     lines: list[str] = []
     current = ""
+    overflowed = False
     for char in cleaned:
         candidate = current + char
         if not current or draw.textlength(candidate, font=font) <= max_width:
@@ -171,25 +176,82 @@ def _wrap_text(
         lines.append(current)
         if len(lines) >= max_lines:
             current = char
+            overflowed = True
             break
         current = char
-    else:
-        if current:
-            lines.append(current)
-        return lines
 
     if current:
         lines.append(current)
-    if len(lines) > max_lines:
-        lines = lines[:max_lines]
 
-    placed = sum(len(line) for line in lines)
-    if placed < len(cleaned) and lines:
-        last = lines[-1]
-        while last and draw.textlength(last + "…", font=font) > max_width:
-            last = last[:-1]
-        lines[-1] = (last + "…") if last else "…"
+    # 孤字控制：末行只剩一两个字时（例如「…保温12小 / 时」），把末两行合并后
+    # 重新均分。观感差很多，而这是贪婪折行天生会踩的坑。
+    # 重新均分后两行都比原来短，一定不会超出宽度。
+    #
+    # 只在**没有溢出**时做：溢出时末行本来就要被省略号改写。
+    # 注意别写成 `for...else` 里 return —— 自然折行结束时走的是 else 分支，
+    # 会把这段逻辑整个跳过（踩过一次：改了修复却毫无效果）。
+    if not overflowed and len(lines) > 1 and len(lines[-1]) * 2 < len(lines[-2]):
+        merged = lines[-2] + lines[-1]
+        half = len(merged) // 2
+        lines[-2], lines[-1] = merged[:half], merged[half:]
+
+    if overflowed:
+        if len(lines) > max_lines:
+            lines = lines[:max_lines]
+        placed = sum(len(line) for line in lines)
+        if placed < len(cleaned) and lines:
+            last = lines[-1]
+            while last and draw.textlength(last + "…", font=font) > max_width:
+                last = last[:-1]
+            lines[-1] = (last + "…") if last else "…"
     return lines
+
+
+#: 叠在真实照片上时用的文字配色。
+#:
+#: `_DEFAULT_PALETTE` 是为**浅色底板**设计的（标题是深绿 30,82,58）。
+#: 直接把它压到深色底衬上等于深色压深色 —— 实测标题区对比度只有 2.24:1，
+#: 加了底衬却依然过不了自家 3:1 的可读性检查。所以叠图走这一套浅色文字。
+_OVERLAY_PALETTE: dict[str, tuple[int, int, int]] = {
+    "title": (255, 255, 255),
+    "body": (233, 238, 234),
+    "muted": (198, 208, 201),
+}
+
+
+def _fit_background(payload: bytes, width: int, height: int) -> Image.Image:
+    """把底图按「覆盖并居中裁剪」缩放到目标尺寸。
+
+    **不能用拉伸**：真实生成图的宽高比和平台规格几乎不会一致
+    （实测智谱对 1024x1536 返回 1024x1536，而电商主图要 1024x1024），
+    直接 resize 会把产品压扁变形。
+    """
+    with Image.open(io.BytesIO(payload)) as source:
+        image = source.convert("RGB")
+    scale = max(width / image.width, height / image.height)
+    resized = image.resize(
+        (
+            max(width, int(round(image.width * scale))),
+            max(height, int(round(image.height * scale))),
+        ),
+        Image.LANCZOS,
+    )
+    left = (resized.width - width) // 2
+    top = (resized.height - height) // 2
+    return resized.crop((left, top, left + width, top + height))
+
+
+def _stroke_width(font_size: int) -> int:
+    """文字描边宽度（像素），**按字号缩放**。
+
+    真实照片的亮度不可控，文字必须有自带的对比度来源。这里选描边而不是
+    铺深色底衬：底衬虽然也能让指标达标，但会在照片上横出一条突兀的暗带，
+    而营销素材首先要能看。描边是社交媒体图的通行做法，画面完全不受影响。
+
+    按字号而不是图片尺寸缩放：固定 4px 描边在 73px 标题上正合适，
+    压到 38px 副标题上就糊成一团了。
+    """
+    return max(1, round(font_size * 0.055))
 
 
 def render_placeholder_png_bytes(
@@ -201,14 +263,17 @@ def render_placeholder_png_bytes(
     cta: str = "",
     product_name: str = "",
     brand_colors: list[str] | None = None,
+    background: bytes | None = None,
 ) -> bytes:
-    """渲染演示/降级用的营销主图，返回 PNG 字节。
+    """渲染一张营销主图，返回 PNG 字节：**底板 + 文案排版**。
 
-    为什么不用原来的 SVG：V0.3 的图文评审要靠 OCR 从图里认字，
-    而 OCR 只能读位图。图上没有字，可读性与一致性就永远无从计算，
-    功能等于没做。所以这里改成用 Pillow 渲染一张**像样的营销主图**。
+    两种底板：
+    - 不传 `background`：用品牌色纯色底板（演示/降级路径）；
+    - 传 `background`：用真实图像生成的底图，并在文案区加渐变深色底衬。
 
-    标题按可用宽度折行、超长则截断——刻意的，见 `_wrap_text`。
+    为什么一定要把文案画上去：V0.3 的图文评审要靠 OCR 从图里认字，
+    核对产品名/标题/行动号召是否真的出现在图上。只让生图模型出背景、
+    不叠字，一致性检查必然 0 分 —— 而且一张没有文案的图本来也不是营销素材。
     """
     width, height = parse_size(size)
     scale = min(width, height)
@@ -218,8 +283,14 @@ def render_placeholder_png_bytes(
         if parsed is not None:
             palette["accent"] = parsed
             break
+    if background:
+        # 有真实底图时会铺深色底衬，文字必须换成浅色，否则深色压深色
+        palette.update(_OVERLAY_PALETTE)
 
-    image = Image.new("RGB", (width, height), palette["background"])
+    if background:
+        image = _fit_background(background, width, height)
+    else:
+        image = Image.new("RGB", (width, height), palette["background"])
     draw = ImageDraw.Draw(image)
 
     margin = max(10, int(scale * 0.06))
@@ -257,8 +328,11 @@ def render_placeholder_png_bytes(
     button_height = text_height + pad_y * 2
 
     brand_advance = _advance(brand_font, brand_size, 1.45) if brand_text else 0
-    title_advance = _advance(title_font, title_size, 1.28)
-    sub_advance = _advance(sub_font, sub_size, 1.32)
+    # 行距放宽到 1.45：折行处太挤时，OCR 会把下一行的首字符并进上一行的框里
+    # （实测读到 '230克轻量随行，1' 这种把下行的 1 粘过来的结果），
+    # 进而让「标题是否完整上图」的判定失败。行距比字号本身更影响识别。
+    title_advance = _advance(title_font, title_size, 1.45)
+    sub_advance = _advance(sub_font, sub_size, 1.42)
     gap_before_sub = int(scale * 0.018)
     gap_before_cta = int(scale * 0.032)
 
@@ -267,27 +341,40 @@ def render_placeholder_png_bytes(
         content_height += gap_before_sub + sub_advance * len(sub_lines)
 
     cursor = max(margin, (height - content_height) // 2)
+    cta_top = min(cursor + content_height - button_height, height - margin - button_height)
+
+    # 真实照片上的文字用**描边**保证可读性，而不是铺一条深色横带。
+    #
+    # 走过一段弯路：先做的是「在文案区铺一层竖向渐变深色底衬」，指标达标了
+    # （可读性 100），但画面上横着一条突兀的暗带，像贴了块黑纸 —— 营销素材
+    # 首先得能看。描边是社交媒体图的通行做法：照片完全不动，只在字周围加一圈
+    # 深色轮廓，既保证「文字框内部的 10/90 分位对比度」，又不破坏画面。
+    def put(text: str, xy: tuple[int, int], font, fill, *, size: int, stroke: bool = True) -> None:
+        width = _stroke_width(size) if (background and stroke) else 0
+        if width:
+            draw.text(xy, text, font=font, fill=fill,
+                      stroke_width=width, stroke_fill=(0, 0, 0))
+        else:
+            draw.text(xy, text, font=font, fill=fill)
 
     # 品牌行：产品名。图文一致性会核对它是否真的出现在图上。
     if brand_text:
-        draw.text((margin, cursor), brand_text, font=brand_font, fill=palette["muted"])
+        put(brand_text, (margin, cursor), brand_font, palette["muted"], size=brand_size)
         cursor += brand_advance
 
     # 主标题
     for line in title_lines:
-        draw.text((margin, cursor), line, font=title_font, fill=palette["title"])
+        put(line, (margin, cursor), title_font, palette["title"], size=title_size)
         cursor += title_advance
 
     # 副标题
     if sub_lines:
         cursor += gap_before_sub
         for line in sub_lines:
-            draw.text((margin, cursor), line, font=sub_font, fill=palette["body"])
+            put(line, (margin, cursor), sub_font, palette["body"], size=sub_size)
             cursor += sub_advance
 
     # CTA 按钮：文字色按底色亮度选，保证对比度足够被识别
-    cursor += gap_before_cta
-    cta_top = min(cursor, height - margin - button_height)
     accent = palette["accent"]
     brightness = (accent[0] * 299 + accent[1] * 587 + accent[2] * 114) / 1000
     draw.rounded_rectangle(
@@ -295,23 +382,28 @@ def render_placeholder_png_bytes(
         radius=max(4, int(scale * 0.014)),
         fill=accent,
     )
-    draw.text(
-        (margin + pad_x, cta_top + pad_y),
+    put(
         cta_text,
-        font=cta_font,
-        fill=(255, 255, 255) if brightness < 150 else (20, 20, 20),
+        (margin + pad_x, cta_top + pad_y),
+        cta_font,
+        (255, 255, 255) if brightness < 150 else (20, 20, 20),
+        size=cta_size,
+        stroke=False,   # 按钮本身就是对比来源，再加描边会糊成重影
     )
 
-    # 右下角平台标签：让不同平台的图可区分
+    # 平台标签放**右上角**而不是右下角：右下角会被服务商的水印
+    # （智谱 CogView 固定在右下角打「AI生成」）压住，两者叠在一起谁也看不清。
     tag = str(platform).strip()
     if tag:
         tag_font = _load_font(tag_size)
         tag_width = draw.textlength(tag, font=tag_font)
-        draw.text(
-            (max(margin, int(width - margin - tag_width)), height - margin - _font_size(tag_font, tag_size)),
+        tag_fill = (255, 255, 255) if background else palette["muted"]
+        put(
             tag,
-            font=tag_font,
-            fill=palette["muted"],
+            (max(margin, int(width - margin - tag_width)), margin),
+            tag_font,
+            tag_fill,
+            size=tag_size,
         )
 
     buffer = io.BytesIO()
@@ -354,6 +446,18 @@ def render_placeholder_png(
 
 def _elapsed_ms(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
+
+
+def _decode_base64_image(encoded: str) -> bytes:
+    """解出 base64 图片字节。有些实现会带上 data URI 前缀，这里统一剥掉。"""
+    raw = encoded.split(",", 1)[-1] if encoded.startswith("data:") else encoded
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ImageGenerationError(f"图像 base64 解码失败：{exc}") from exc
+    if not data:
+        raise ImageGenerationError("图像 base64 内容为空")
+    return data
 
 
 def _sniff_extension(data: bytes) -> str:
@@ -490,7 +594,7 @@ class OpenAICompatibleImageClient:
             except ValueError as exc:
                 raise ImageGenerationError(f"图像接口响应不是合法 JSON：{exc}") from exc
 
-            image_url = self._resolve_image_url(self._first_item(body))
+            image_url = await self._resolve_image_url(self._first_item(body), request)
             return ImageAsset(
                 status="success",
                 image_url=image_url,
@@ -528,35 +632,75 @@ class OpenAICompatibleImageClient:
             raise ImageGenerationError("图像接口响应的 data[0] 不是对象")
         return first
 
-    def _resolve_image_url(self, item: dict[str, Any]) -> str:
+    async def _resolve_image_url(self, item: dict[str, Any], request: ImageRequest) -> str:
         url = item.get("url")
         if isinstance(url, str) and url.strip():
-            return url.strip()
+            url = url.strip()
+            payload = await self._download_remote(url)
+            if payload is None:
+                # 回退：至少链接有效期内还能显示，比整张图标记失败强
+                return url
+            return self._persist_composed(payload, request)
 
         encoded = item.get("b64_json")
         if isinstance(encoded, str) and encoded.strip():
-            path = self._persist_base64(encoded)
-            return f"/generated/{path.name}"
+            return self._persist_composed(_decode_base64_image(encoded), request)
 
         raise ImageGenerationError("图像接口既未返回 url 也未返回 b64_json")
 
-    def _persist_base64(self, encoded: str) -> Path:
-        # 有些实现会带上 data URI 前缀，这里统一剥掉
-        raw = encoded.split(",", 1)[-1] if encoded.startswith("data:") else encoded
+    async def _download_remote(self, url: str) -> bytes | None:
+        """下载服务商返回的远程图片。
+
+        **为什么必须下载**：多数服务商返回的是**带签名的临时 URL**，
+        原实现直接透传，于是链接一过期记录里的图就全失效了。
+        智谱 CogView 实测有效期为 6 天（URL 里的 `Expires=` 参数），
+        过期后不仅前端 `<img>` 拉不到图，图文评审也会因为取不到图而失败。
+
+        :returns: 图片字节；失败返回 None（由调用方决定如何回退）
+        """
         try:
-            data = base64.b64decode(raw, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise ImageGenerationError(f"图像 base64 解码失败：{exc}") from exc
+            response = await self._http.get(url, timeout=_REMOTE_DOWNLOAD_TIMEOUT)
+            response.raise_for_status()
+        except Exception as exc:  # noqa: BLE001 - 下载失败不值得让整张图失败
+            logger.warning("下载远程图片失败，回退为原始 URL：%s", exc)
+            return None
+
+        data = response.content
         if not data:
-            raise ImageGenerationError("图像 base64 内容为空")
+            logger.warning("远程图片内容为空，回退为原始 URL")
+            return None
+        return data
+
+    def _persist_composed(self, payload: bytes, request: ImageRequest) -> str:
+        """把文案叠到底图上再落盘，返回站内路径。
+
+        **为什么在客户端里叠字**：`DemoImageClient` 走的降级路径本来就是
+        「渲染一张带文案的营销主图」，真实接口若只返回一张纯背景照，
+        两者产出的东西就不是一回事了 —— 图文一致性会判 0 分，
+        而且一张没有文案的图也不是可投放的营销素材。
+        """
+        try:
+            payload = render_placeholder_png_bytes(
+                request.platform,
+                request.size,
+                headline=request.headline,
+                sub_headline=request.sub_headline,
+                cta=request.cta,
+                product_name=request.product_name,
+                brand_colors=request.brand_colors,
+                background=payload,
+            )
+        except Exception as exc:  # noqa: BLE001 - 叠字失败不该丢掉已经拿到的图
+            logger.warning("文案叠加失败，改用原始底图：%s", exc)
 
         self._images_dir.mkdir(parents=True, exist_ok=True)
-        path = self._images_dir / f"{uuid4().hex}{_sniff_extension(data)}"
+        # 按魔数定后缀：服务商给的 URL 后缀未必可信（实测有 `.png` 实为 JPEG）
+        path = self._images_dir / f"{uuid4().hex}{_sniff_extension(payload)}"
         try:
-            path.write_bytes(data)
+            path.write_bytes(payload)
         except OSError as exc:
             raise ImageGenerationError(f"图像写入磁盘失败：{exc}") from exc
-        return path
+        return f"/generated/{path.name}"
 
     async def aclose(self) -> None:
         return None

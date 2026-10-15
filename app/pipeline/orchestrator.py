@@ -20,7 +20,7 @@ from app.agents.reviewer import ReviewerAgent
 from app.agents.strategy import StrategyAgent
 from app.agents.visual import VisualAgent
 from app.logging_setup import get_logger
-from app.models.agents import ReviewOutput
+from app.models.agents import MarketingPlan, ReviewOutput
 from app.models.assets import PlatformAsset
 from app.models.brand import BrandConsistency
 from app.models.campaign import AgentStep, CampaignRequest
@@ -37,6 +37,7 @@ TOutput = TypeVar("TOutput")
 class CampaignResult:
     steps: list[AgentStep] = field(default_factory=list)
     assets: dict[str, PlatformAsset] = field(default_factory=dict)
+    marketing_plan: MarketingPlan = field(default_factory=MarketingPlan)
     review: ReviewOutput = field(default_factory=ReviewOutput)
     #: V0.3 的图文评审结果（可读性 + 一致性）。未启用时是空报告。
     vision: VisionReview = field(default_factory=VisionReview)
@@ -176,6 +177,7 @@ class CampaignOrchestrator:
         return CampaignResult(
             steps=steps,
             assets=assets,
+            marketing_plan=ctx.strategy.marketing_plan if ctx.strategy else MarketingPlan(),
             review=selected_review,
             vision=vision,
             brand=brand,

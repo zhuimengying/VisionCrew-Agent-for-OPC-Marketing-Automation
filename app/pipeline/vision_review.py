@@ -110,19 +110,24 @@ class VisionReviewer:
         ctx: CampaignContext,
         assets: dict[str, PlatformAsset],
     ) -> VisionReview:
-        if not self._enabled or not assets:
+        # OCR can inspect demo/fallback images too. The result is a text check of
+        # the displayed image; the UI labels non-success images accordingly.
+        reviewable = {
+            name: asset
+            for name, asset in assets.items()
+            if _review_image_url(asset)
+        }
+        if not self._enabled or not reviewable:
             return VisionReview()
 
         if not self._ocr.available:
-            # 后端不可用就整体跳过，而不是让每个平台各失败一次——
-            # 那只会产生一堆重复的错误信息。
-            review = self._unavailable(assets, "未安装或无法加载 OCR 后端（rapidocr）")
+            review = self._unavailable(reviewable, "未安装或无法加载 OCR 后端（rapidocr）")
             ctx.warn("图文评审已跳过：未安装 OCR 后端 rapidocr。")
             return review
 
-        names = list(assets)
+        names = list(reviewable)
         results = await asyncio.gather(
-            *(self._review_one(ctx, assets[name]) for name in names),
+            *(self._review_one(ctx, reviewable[name]) for name in names),
             return_exceptions=True,
         )
 

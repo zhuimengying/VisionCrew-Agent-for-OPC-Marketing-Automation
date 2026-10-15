@@ -13,6 +13,74 @@ from pydantic import BaseModel, Field
 from app.models.parsing import Score, StrMap, StringList
 
 
+class AudienceSegment(BaseModel):
+    name: str = ""
+    need: str = ""
+    message: str = ""
+    objection: str = ""
+    response: str = ""
+
+
+class FunnelStage(BaseModel):
+    stage: str = ""
+    channel: str = ""
+    action: str = ""
+    content: str = ""
+    metric: str = ""
+
+
+class ChannelPlan(BaseModel):
+    platform: str = ""
+    role: str = ""
+    content_pillar: str = ""
+    format: str = ""
+    cadence: str = ""
+    cta: str = ""
+    publish_notes: str = ""
+
+
+class ScheduleItem(BaseModel):
+    period: str = ""
+    objective: str = ""
+    tasks: StringList = Field(default_factory=list)
+    deliverables: StringList = Field(default_factory=list)
+    owner: str = "待指定"
+
+
+class BudgetAllocation(BaseModel):
+    channel: str = ""
+    amount: str = "待补充"
+    rationale: str = ""
+
+
+class KPI(BaseModel):
+    name: str = ""
+    definition: str = ""
+    target: str = "待补充"
+    measurement: str = ""
+
+
+class MarketingPlan(BaseModel):
+    status: str = "draft"
+    positioning: str = ""
+    objective: str = ""
+    primary_conversion: str = ""
+    target_audience: StringList = Field(default_factory=list)
+    audience_segments: list[AudienceSegment] = Field(default_factory=list)
+    selling_points: StringList = Field(default_factory=list)
+    core_message: str = ""
+    offer_strategy: str = "待确认；未提供促销信息时不得虚构折扣或权益"
+    funnel: list[FunnelStage] = Field(default_factory=list)
+    channels: list[ChannelPlan] = Field(default_factory=list)
+    schedule: list[ScheduleItem] = Field(default_factory=list)
+    campaign_period: str = "待补充"
+    budget_total: str = "待补充"
+    budget_allocations: list[BudgetAllocation] = Field(default_factory=list)
+    kpis: list[KPI] = Field(default_factory=list)
+    assumptions: StringList = Field(default_factory=list)
+    risks: StringList = Field(default_factory=list)
+
+
 class StrategyOutput(BaseModel):
     """策划 Agent 的产出。"""
 
@@ -20,6 +88,7 @@ class StrategyOutput(BaseModel):
     core_selling_points: StringList = Field(default_factory=list)
     content_angle: str = ""
     platform_strategy: StrMap = Field(default_factory=dict)
+    marketing_plan: MarketingPlan = Field(default_factory=MarketingPlan)
 
 
 class CopyOutput(BaseModel):
@@ -59,9 +128,16 @@ class OptimizationOutput(BaseModel):
 
 
 __all__ = [
+    "AudienceSegment",
+    "BudgetAllocation",
+    "ChannelPlan",
     "CopyOutput",
+    "FunnelStage",
+    "KPI",
+    "MarketingPlan",
     "OptimizationOutput",
     "ReviewOutput",
+    "ScheduleItem",
     "StrategyOutput",
     "VisualOutput",
 ]
