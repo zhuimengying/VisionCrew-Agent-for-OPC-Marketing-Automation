@@ -35,6 +35,10 @@ logger = get_logger(__name__)
 _SIZE_RE = re.compile(r"^\s*(\d{2,5})\s*[xX]\s*(\d{2,5})\s*$")
 _DEFAULT_SIZE = (1024, 1024)
 
+#: 下载服务商图片的超时。比生成超时短得多：这只是取一个几十 KB 的文件，
+#: 不应该和「等模型出图」共用一个宽松上限。
+_REMOTE_DOWNLOAD_TIMEOUT = 60.0
+
 
 def parse_size(size: str) -> tuple[int, int]:
     """解析 "1024x1536"。无法识别时回退到 1024x1024 而不是崩溃。"""
@@ -490,7 +494,7 @@ class OpenAICompatibleImageClient:
             except ValueError as exc:
                 raise ImageGenerationError(f"图像接口响应不是合法 JSON：{exc}") from exc
 
-            image_url = self._resolve_image_url(self._first_item(body))
+            image_url = await self._resolve_image_url(self._first_item(body))
             return ImageAsset(
                 status="success",
                 image_url=image_url,
@@ -528,10 +532,10 @@ class OpenAICompatibleImageClient:
             raise ImageGenerationError("图像接口响应的 data[0] 不是对象")
         return first
 
-    def _resolve_image_url(self, item: dict[str, Any]) -> str:
+    async def _resolve_image_url(self, item: dict[str, Any]) -> str:
         url = item.get("url")
         if isinstance(url, str) and url.strip():
-            return url.strip()
+            return await self._persist_remote(url.strip())
 
         encoded = item.get("b64_json")
         if isinstance(encoded, str) and encoded.strip():
@@ -539,6 +543,39 @@ class OpenAICompatibleImageClient:
             return f"/generated/{path.name}"
 
         raise ImageGenerationError("图像接口既未返回 url 也未返回 b64_json")
+
+    async def _persist_remote(self, url: str) -> str:
+        """把服务商返回的远程图片下载到本地，返回站内路径。
+
+        **为什么必须下载**：多数服务商返回的是**带签名的临时 URL**，
+        原实现直接透传，于是链接一过期记录里的图就全失效了。
+        智谱 CogView 实测有效期为 6 天（URL 里的 `Expires=` 参数），
+        过期后不仅前端 `<img>` 拉不到图，图文评审也会因为取不到图而失败。
+
+        下载失败时**回退为原始 URL**，而不是让整张图标记为失败 ——
+        图至少在链接有效期内还能显示，比直接丢掉强。失败原因记入日志。
+        """
+        try:
+            response = await self._http.get(url, timeout=_REMOTE_DOWNLOAD_TIMEOUT)
+            response.raise_for_status()
+        except Exception as exc:  # noqa: BLE001 - 下载失败不值得让整张图失败
+            logger.warning("下载远程图片失败，回退为原始 URL：%s", exc)
+            return url
+
+        data = response.content
+        if not data:
+            logger.warning("远程图片内容为空，回退为原始 URL")
+            return url
+
+        self._images_dir.mkdir(parents=True, exist_ok=True)
+        # 按魔数定后缀：服务商给的 URL 后缀未必可信（实测有 `.png` 实为 JPEG）
+        path = self._images_dir / f"{uuid4().hex}{_sniff_extension(data)}"
+        try:
+            path.write_bytes(data)
+        except OSError as exc:
+            logger.warning("远程图片写盘失败，回退为原始 URL：%s", exc)
+            return url
+        return f"/generated/{path.name}"
 
     def _persist_base64(self, encoded: str) -> Path:
         # 有些实现会带上 data URI 前缀，这里统一剥掉
